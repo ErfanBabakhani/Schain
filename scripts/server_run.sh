@@ -224,7 +224,7 @@ See docs/SERVER_REQUIRED_INFO.md.
 HINT
         exit 1
     fi
-    JOB_NAME="${SCHAIN_SLURM_JOB_NAME:-schain-$MODE}"
+    JOB_NAME="${SCHAIN_SLURM_JOB_NAME:-framewise-$MODE}"
     SLURM_ARGS=(--partition="$SCHAIN_SLURM_PARTITION"
                 --gres="${SCHAIN_SLURM_GRES:-gpu:1}"
                 --cpus-per-task="${SCHAIN_SLURM_CPUS:-8}"

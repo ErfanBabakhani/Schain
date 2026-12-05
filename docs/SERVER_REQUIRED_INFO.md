@@ -16,6 +16,7 @@ Set credentials in an untracked `.env` file:
 - `SCHAIN_SLURM_ACCOUNT`: set if the cluster requires an account.
 - `SCHAIN_SLURM_GRES`: requested GPU resource, such as `gpu:1`.
 - `SCHAIN_SLURM_TIME`: batch time limit; default `24:00:00`.
+- `SCHAIN_SLURM_JOB_NAME`: optional job-name override. The default is `framewise-expand` for expand and `framewise-ingest` for ingest.
 - `HF_TOKEN`: needed only for gated model weights.
 - `HF_HOME`: optional model cache directory.
 
