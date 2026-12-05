@@ -12,6 +12,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import textwrap
 import time
 from pathlib import Path
@@ -27,7 +28,13 @@ STATUS = SCRIPTS / "server_status.sh"
 LIB = SCRIPTS / "lib.sh"
 
 
+def require_linux():
+    if sys.platform != "linux":
+        pytest.skip("server shell execution requires Linux Python (including WSL)")
+
+
 def run(args, env=None, cwd=None, timeout=180):
+    require_linux()
     environment = {
         **os.environ,
         "SCHAIN_NO_TMUX": "1",
@@ -61,6 +68,7 @@ def test_scripts_are_syntactically_valid(script):
 
 @pytest.mark.parametrize("script", [RUN, PREFLIGHT, STATUS])
 def test_scripts_are_executable(script):
+    require_linux()
     assert os.access(script, os.X_OK), f"{script.name} is not executable"
 
 
@@ -177,6 +185,7 @@ def test_process_detection_does_not_match_the_checking_shell():
 
 
 def test_health_checks_detect_a_live_endpoint():
+    require_linux()
     port = free_port()
     server = subprocess.Popen(
         ["python3", "-c", textwrap.dedent(f"""
@@ -286,6 +295,7 @@ def write_temp_config(tmp_path: Path, llm_port: int) -> Path:
 
 def start_http_stub(port: int, pid_file: Path | None = None) -> subprocess.Popen:
     """An OpenAI-compatible-enough endpoint: 200 on /health and /v1/models."""
+    require_linux()
     code = textwrap.dedent(f"""
         import os, sys
         from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -308,6 +318,7 @@ def start_http_stub(port: int, pid_file: Path | None = None) -> subprocess.Popen
 
 def start_closing_listener(port: int) -> subprocess.Popen:
     """Accepts a TCP connection and closes it: reachable, but not really Neo4j."""
+    require_linux()
     code = textwrap.dedent(f"""
         import socket
         s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -435,6 +446,9 @@ def test_a_service_started_by_the_run_is_stopped_when_the_workload_finishes(tmp_
 
     try:
         config = write_temp_config(tmp_path, llm_port)
+        # A directory at the SQLite path makes the workload fail after the
+        # runner starts its owned service, regardless of Neo4j usage.
+        (tmp_path / "state.db").mkdir()
         result = run(
             [str(RUN), "--foreground", "--config", str(config)],
             env={
@@ -450,7 +464,7 @@ def test_a_service_started_by_the_run_is_stopped_when_the_workload_finishes(tmp_
         # the run started vLLM itself...
         assert "starting vLLM" in output
         assert pid_file.exists(), "the fake vLLM never started"
-        # ...the pipeline then failed against the dummy Neo4j, which is fine here...
+        # ...then the workload failed on its unusable SQLite path...
         assert result.returncode != 0
         # ...and cleanup stopped the vLLM it owned
         assert "stopping vLLM" in output
@@ -627,6 +641,7 @@ NEEDED_TOOLS = [
 
 def test_without_docker_the_plan_is_a_local_neo4j(tmp_path):
     """The cluster has no Docker and no root, so the fallback is a user-space install."""
+    require_linux()
     bin_dir = tmp_path / "curated_bin"
     bin_dir.mkdir()
     for tool in NEEDED_TOOLS:

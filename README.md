@@ -139,6 +139,6 @@ python -m pytest tests -q
 
 Browser tests: install `.[server,dev,browser]` and run `python -m pytest tests/test_frontend.py -q`. They use installed Edge on Windows or Playwright Chromium elsewhere; `SCHAIN_BROWSER_EXECUTABLE` can select an existing Chromium-compatible executable. Tests skip explicitly if browser tooling is unavailable.
 
-Shell deployment tests require Linux. Model, Neo4j and PostgreSQL integration tests require their respective services; ordinary unit tests use fixtures.
+Shell deployment tests that launch processes require Linux Python, including on WSL. Run `python -m pytest tests/test_server_scripts.py -q` from a Linux checkout or a WSL checkout. Other Python runtimes skip those execution tests and still run the static checks. Model, Neo4j and PostgreSQL integration tests require their respective services. Ordinary unit tests use fixtures.
 
 Research workflows: [Colab](docs/SAVE_AND_COLAB_RESUME.md), [distributed expansion](docs/DISTRIBUTED_NEON_EXPAND.md), [external datasets](docs/EXTERNAL_DATASETS.md).
