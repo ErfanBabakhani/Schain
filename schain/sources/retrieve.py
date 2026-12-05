@@ -23,7 +23,7 @@ import pandas as pd
 from .. import state
 from ..config import query_limit, storage_path
 from ..checkpoint import atomic_write_parquet
-from ..documents import normalize_url
+from ..documents import content_hash, normalize_url
 from ..names import normalization_key
 from ..expansion.telemetry import classify_fetch_error
 from . import PROVIDERS, SOURCE_TYPES
@@ -146,8 +146,9 @@ async def resolve_canonical_url(client, url: str, timeout: float = 8.0,
         final = str(response.url)
         if response.is_success and final != url and _article_url(final, publisher_url):
             return final
-    except Exception:  # noqa: BLE001 - HEAD failures must still permit GET
-        pass
+    except Exception as error:  # noqa: BLE001 - HEAD failures must still permit GET
+        if getattr(error, "stop_reason", None):
+            raise
     try:
         response = await client.get(url, follow_redirects=True, timeout=timeout)
         response.raise_for_status()
@@ -161,13 +162,14 @@ async def resolve_canonical_url(client, url: str, timeout: float = 8.0,
             absolute = urljoin(final, candidate)
             if _article_url(absolute, publisher_url):
                 return absolute
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as error:  # noqa: BLE001
+        if getattr(error, "stop_reason", None):
+            raise
     return None
 
 
 async def recover_publisher_article(client, result: SearchResult,
-                                    options: dict[str, Any]) -> Optional[str]:
+                                    options: dict[str, Any], *, online=None) -> Optional[str]:
     """Bounded title(+publisher) lookup; high similarity required.
 
     Prefer site-constrained lookup when publisher_url/host is known. Fall back to
@@ -213,8 +215,17 @@ async def recover_publisher_article(client, result: SearchResult,
     saw_results = False
     for query in queries:
         try:
-            candidates = await PROVIDERS["general_web"](client, query, 5, recovery_options)
-        except Exception:  # noqa: BLE001 - recovery is optional
+            if online is None:
+                candidates = await PROVIDERS["general_web"](client, query, 5, recovery_options)
+            else:
+                candidates = await online.search(
+                    "general_web", query, 5, recovery_options, result.entity_key, result.tier,
+                    lambda: PROVIDERS["general_web"](client, query, 5, recovery_options),
+                    purpose="publisher_recovery",
+                )
+        except Exception as error:  # noqa: BLE001 - recovery is optional
+            if getattr(error, "stop_reason", None):
+                raise
             continue
         if not candidates:
             continue
@@ -410,12 +421,17 @@ async def _run_query(
     entity_key: str,
     tier: int,
     sid: str,
+    online=None,
 ) -> list[SearchResult]:
     """One provider, one query, under the concurrency limit."""
     request_error.set(None)
     async with semaphore:
-        results = await PROVIDERS[provider](client, query, max_results, options)
-    if not results and request_error.get():
+        if online is None:
+            results = await PROVIDERS[provider](client, query, max_results, options)
+        else:
+            results = await online.search(provider, query, max_results, options, entity_key, tier,
+                                          lambda: PROVIDERS[provider](client, query, max_results, options))
+    if online is None and not results and request_error.get():
         raise RuntimeError(f"{provider} search failed: {request_error.get()}")
     for rank, result in enumerate(results, start=1):
         result.entity_key, result.tier, result.search_id = entity_key, tier, sid
@@ -432,6 +448,7 @@ async def _add_full_text(
     *,
     max_title_lookups: int = 0,
     fetch_body: bool = True,
+    online=None,
 ) -> None:
     """Resolve publisher article URLs first; fetch each direct URL at most once.
 
@@ -447,9 +464,14 @@ async def _add_full_text(
             return
         result.canonical_resolution_attempted = True
         async with semaphore:
-            result.canonical_source_url = await resolve_canonical_url(
-                client, result.url, publisher_url=result.publisher_url,
-            )
+            if online is None:
+                result.canonical_source_url = await resolve_canonical_url(
+                    client, result.url, publisher_url=result.publisher_url,
+                )
+            else:
+                result.canonical_source_url = await online.canonical(result, lambda: resolve_canonical_url(
+                    client, result.url, publisher_url=result.publisher_url,
+                ))
 
     await asyncio.gather(*(resolve(result) for result in results))
     lookups = 0
@@ -477,7 +499,9 @@ async def _add_full_text(
         lookups += 1
         result.title_lookup_attempted = True
         async with semaphore:
-            recovered = await recover_publisher_article(client, result, web_options)
+            recovered = await recover_publisher_article(client, result, web_options) if online is None else (
+                await recover_publisher_article(client, result, web_options, online=online)
+            )
             if recovered:
                 result.canonical_source_url = recovered
             elif not result.fetch_error:
@@ -519,10 +543,16 @@ async def _add_full_text(
             return
         result.full_text_attempted = True
         key = normalize_url(target) or target
-        if key not in fetch_tasks:
-            fetch_tasks[key] = asyncio.create_task(fetch_url(target))
-        text, http_status, error = await fetch_tasks[key]
+        if online is None:
+            if key not in fetch_tasks:
+                fetch_tasks[key] = asyncio.create_task(fetch_url(target))
+            text, http_status, error = await fetch_tasks[key]
+        else:
+            text, http_status, error = await online.download(target, result, lambda: fetch_url(target), "full_text")
         result.text, result.fetch_status_code, result.fetch_error = text, http_status, error
+        if online is not None:
+            online.event(result.entity_key, result.tier, result, "fetched" if text else "download_failed",
+                         action="full_text", http_status=http_status, error=error)
         if text:
             result.fetch_error = None
         if not text:
@@ -555,6 +585,7 @@ async def retrieve_async(
     llm=None,
     escalation_stages: Optional[list[str]] = None,
     record_snapshot=None,
+    online=None,
 ) -> list[SearchResult]:
     from ..expansion.escalation import STAGE_A, STAGE_B, build_escalation_queries
     from ..kg.relation_evidence import load_relation_evidence
@@ -566,7 +597,9 @@ async def retrieve_async(
     selection_cfg = expansion.get("selection") or {}
     adaptive = selection_cfg.get("policy") == "adaptive_linucb"
     metadata_pool = adaptive or selection_cfg.get("candidate_pool_policy") == "title_snippet"
-    resume = config.get("runtime", {}).get("resume", True)
+    # Online always consults the immutable shared provider outcomes. Arm-local
+    # Parquet contains enriched rows and cannot stand in for the raw response.
+    resume = online is None and config.get("runtime", {}).get("resume", True)
     concurrency = config.get("concurrency", {})
     semaphore = asyncio.Semaphore(max(1, concurrency.get("retrieval", 8)))
     aliases = _company_aliases(config)
@@ -603,6 +636,9 @@ async def retrieve_async(
         for provider in spec.get("providers", []):
             if provider not in PROVIDERS:
                 logger.warning("unknown provider %r in config, skipping", provider)
+                if online is not None:
+                    online.emit("search", company_id=entity_key, tier=tier, provider=provider,
+                                query=query, error="unknown_provider", result_count=0, attempted=False)
                 continue
             options = sources.get(provider, {}) or {}
             if not options.get("enabled", False):
@@ -631,15 +667,24 @@ async def retrieve_async(
     fresh: list[SearchResult] = []
     completed: list[tuple] = []
     async with build_client(concurrency.get("http_timeout_seconds", 20)) as client:
+        if online is not None:
+            client = online.client(client, config)
         if pending:
             batches = await asyncio.gather(
                 *(_run_query(client, semaphore, provider, query, max_results,
-                             options, entity_key, tier, sid)
+                             options, entity_key, tier, sid,
+                             **({"online": online} if online is not None else {}))
                   for provider, query, max_results, options, sid in pending),
                 return_exceptions=True,
             )
             for (provider, query, _, _, sid), batch in zip(pending, batches):
+                if isinstance(batch, asyncio.CancelledError):
+                    raise batch
                 if isinstance(batch, Exception):
+                    if online is not None:
+                        from ..benchmark_online import RetrievalError
+                        if not isinstance(batch, RetrievalError):
+                            raise batch
                     logger.warning("%s failed for %s: %s", provider, query, batch)
                     state.record_search(connection, sid, entity_key, tier, provider,
                                         query, state.FAILED, error=str(batch))
@@ -663,6 +708,15 @@ async def retrieve_async(
                 if result.cached_full_text and not result.text:
                     result.text = result.cached_full_text
         for rank, result in enumerate(combined, start=1):
+            if online is not None:
+                online.event(entity_key, tier, result, "discovered", company=entity_name)
+                if result.text and not metadata_pool:
+                    online.emit("download", company_id=entity_key, tier=tier, url=result.url,
+                                provider=result.provider, query=result.query, action="full_text",
+                                cache_hit=getattr(result, "_online_search_hit", False),
+                                cache_origin="provider_response", content_sha256=content_hash(result.text),
+                                artifact=getattr(result, "_online_search_artifact", None), status="success")
+                    online.event(entity_key, tier, result, "fetched", action="full_text")
             if manifest:
                 manifest.record_candidate(entity_name, tier, result.provider,
                                           SOURCE_TYPES.get(result.provider, ""), result.query,
@@ -725,12 +779,15 @@ async def retrieve_async(
             client, semaphore, fetchable, sources, manifest,
             max_title_lookups=max(0, max_lookups - prior_lookups),
             fetch_body=not metadata_pool,
+            **({"online": online} if online is not None else {}),
         )
         # Preserve raw provider/query candidates, but share fetched content/provenance
         # for exact URL duplicates without issuing more requests.
         for key, representative in unique.items():
             for result in duplicates[key]:
                 if result is not representative:
+                    if online is not None:
+                        online.event(entity_key, tier, result, "duplicate", reason="url")
                     for name in ("text", "cached_full_text", "canonical_source_url", "canonical_resolution_attempted", "title_lookup_attempted",
                                  "full_text_attempted", "fetch_status_code", "fetch_error"):
                         setattr(result, name, getattr(representative, name))
@@ -748,6 +805,8 @@ async def retrieve_async(
         for result in ranked_full:
             key = normalize_url(result.canonical_source_url or result.url) or result.url
             if key in canonical_unique:
+                if online is not None:
+                    online.event(entity_key, tier, result, "duplicate", reason="canonical_url")
                 if manifest:
                     manifest.update(manifest.key_for(result.provider, result.query, result.url),
                                     dedup_status=mf.DUPLICATE_URL)
@@ -810,6 +869,12 @@ async def retrieve_async(
         max_candidates = int(retrieval_cfg.get("max_candidates_per_entity") or 0)
         if max_candidates > 0:
             selected = selected[:max_candidates]
+        if online is not None:
+            candidate_ids = {id(result) for result in selected}
+            for result in canonical_unique.values():
+                online.event(entity_key, tier, result, "canonical_candidate", company=entity_name)
+                outcome = "considered" if id(result) in candidate_ids else "filtered"
+                online.event(entity_key, tier, result, outcome, company=entity_name)
         for result in selected:
             qkey = " ".join((result.query or "").split()).casefold()
             stage = stage_by_query.get(qkey) or "primary"
@@ -862,30 +927,41 @@ def retrieve_for_entity(
     llm=None,
     escalation_stages: Optional[list[str]] = None,
     record_snapshot=None,
+    online=None,
 ) -> list[SearchResult]:
     """Blocking wrapper around :func:`retrieve_async`."""
     return asyncio.run(
         retrieve_async(
             config, entity_name, entity_key, tier, connection, manifest,
             llm=llm, escalation_stages=escalation_stages, record_snapshot=record_snapshot,
+            **({"online": online} if online is not None else {}),
         )
     )
 
 
-def fetch_selected_full_text(result: SearchResult, config: dict[str, Any], manifest=None) -> SearchResult:
+def fetch_selected_full_text(result: SearchResult, config: dict[str, Any], manifest=None, *, online=None) -> SearchResult:
     """Fetch one already-selected candidate; adaptive mode never bulk-fetches bodies."""
     if result.cached_full_text:
         result.text = result.cached_full_text
+        if online is not None:
+            online.emit("download", company_id=result.entity_key, tier=result.tier, url=result.url,
+                        action="full_text", cache_hit=True, cache_origin="provider_response",
+                        content_sha256=content_hash(result.text), provider=result.provider, query=result.query,
+                        artifact=getattr(result, "_online_search_artifact", None), status="success")
+            online.event(result.entity_key, result.tier, result, "fetched", action="full_text")
         asyncio.run(enrich_search_results([result], config))
         return result
 
     async def fetch_one():
         timeout = config.get("concurrency", {}).get("http_timeout_seconds", 20)
         async with build_client(timeout) as client:
+            if online is not None:
+                client = online.client(client, config)
             await _add_full_text(
                 client, asyncio.Semaphore(1), [result],
                 config.get("expansion", {}).get("sources", {}) or {}, manifest,
                 max_title_lookups=0,
+                **({"online": online} if online is not None else {}),
             )
             await enrich_search_results([result], config, client=client)
     asyncio.run(fetch_one())

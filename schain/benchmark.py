@@ -1,10 +1,11 @@
 """Explicit prepare, dry-run, run, and report commands for policy comparison."""
 
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 import hashlib
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import signal
@@ -14,9 +15,10 @@ from uuid import uuid4
 
 from . import state
 from .benchmark_inputs import (
-    MODES, POLICIES, PRIMARY, Replay, digest, initial_bytes, load_dataset,
+    FROZEN_MODES, MODES, ONLINE, POLICIES, PRIMARY, Replay, digest, initial_bytes, load_dataset,
     record_dataset, result_key, retrieval_fingerprint, targets_for,
 )
+from .benchmark_online import BenchmarkPaused, OnlineBenchmark, last_activity, limits, reset_prompt_cache, retrieval_identity
 from .benchmark_report import collect, export_comparison, read_json, write_csv
 from .benchmark_selection import run_selection
 from .checkpoint import atomic_write_json
@@ -24,7 +26,7 @@ from .config import REPO_ROOT, load_config, validate_expansion_config
 from .documents import normalize_url
 from .expansion.input_budget import budgeted_llm
 from .expansion.loop import run_expand
-from .llm.provider import InputTokenBudgetExceeded, build_llm, load_tokenizer
+from .llm.provider import InputTokenBudgetExceeded, RuntimeDeadlineExceeded, _public_endpoint, build_llm, load_tokenizer
 from .names import canonical_id
 from .ontology import load_ontology
 from .run_config import _policy_hash, _safe, _safe_config
@@ -62,6 +64,18 @@ def arm_config(config_path, mode, policy, seed=None, warmup=None, budget=None, b
         selection["candidate_pool_policy"] = "title_snippet"
         retrieval.update(zero_yield_rescue=False, max_candidates_per_domain=None)
         config.setdefault("runtime", {})["max_minutes"] = 0
+    if mode == ONLINE:
+        allowed = selection.setdefault("allowed_actions", ["snippet", "full_text"])
+        if not isinstance(allowed, list) or sorted(map(str, allowed)) != ["full_text", "snippet"]:
+            raise ValueError("online-full-pipeline requires allowed_actions [snippet, full_text]. Skip is implicit.")
+        if policy == "legacy":
+            selection.pop("candidate_pool_policy", None)
+        window = config["llm"].get("context_window")
+        if window is not None:
+            if int(window) <= int(config["llm"].get("max_tokens") or 0):
+                raise ValueError("llm.context_window must exceed llm.max_tokens")
+            config["llm"]["context_window"] = int(window)
+        config["_benchmark_online"] = True
     config["runtime"].update(resume=True, restart_from_scratch=False)
     config["llm"].update(client_max_retries=0, rate_limit_max_attempts=1)
     config["save"] = {"enabled": False}
@@ -184,10 +198,18 @@ def event_sink(connection):
 def run_arm(args, *, llm_factory=None, tokenizer_factory=None, interrupted=lambda: False):
     configs = configs_for(args)
     config = configs[args.policy]
-    archive = load_dataset(args.dataset)
+    online_mode = args.mode == ONLINE
+    if online_mode and getattr(args, "dataset", None) is not None:
+        raise ValueError("online-full-pipeline starts from seeds and does not take --dataset")
+    if not online_mode and getattr(args, "dataset", None) is None:
+        raise ValueError("this frozen benchmark mode requires --dataset")
+    archive = None if online_mode else load_dataset(args.dataset)
     ontology = load_ontology(config)
     targets = targets_for(config, ontology)
-    validate_inputs(archive, args.mode, configs, targets)
+    if archive is not None:
+        validate_inputs(archive, args.mode, configs, targets)
+    elif not targets:
+        raise ValueError("configure at least one target seed")
     settings = config["expansion"]["selection"]
     seed, budget = settings["random_seed"], settings["total_input_tokens"]
     model = config["llm"].get("model")
@@ -196,6 +218,8 @@ def run_arm(args, *, llm_factory=None, tokenizer_factory=None, interrupted=lambd
         raise ValueError("configure the model and its matching tokenizer")
     run_dir = (args.workspace / args.mode / f"seed-{seed}-{args.policy}").resolve()
     isolate(config, run_dir)
+    if online_mode:
+        config["audit"] = {"enabled": True, "capture_content": True, "path": config["storage"]["audit_trace"]}
     provenance = git_provenance()
     comparison_settings = {
         policy: {**_safe_config(arm), "relation_policy_sha256": _policy_hash(arm)}
@@ -203,26 +227,62 @@ def run_arm(args, *, llm_factory=None, tokenizer_factory=None, interrupted=lambd
     }
     for arm in comparison_settings.values():
         arm["expansion"]["selection"].pop("random_seed")
+        if online_mode:
+            arm["llm"]["effective_endpoint"] = _public_endpoint(
+                arm["llm"].get("base_url") or os.environ.get("LLM_API_BASE_URL")
+            )
     manifest = {
         **provenance, "mode": args.mode, "policy": args.policy, "random_seed": seed,
         "warmup_candidates": settings["warmup_candidates"], "input_token_budget": budget,
-        "dataset_version": archive["dataset_version"], "dataset_sha256": archive["dataset_sha256"],
-        "initial_graph_sha256": (archive["initial_facts"] or {}).get("sha256"),
-        "comparison_sha256": digest([provenance, archive["dataset_sha256"], comparison_settings]),
+        "dataset_version": archive["dataset_version"] if archive else None,
+        "dataset_sha256": archive["dataset_sha256"] if archive else None,
+        "initial_graph_sha256": (archive["initial_facts"] or {}).get("sha256") if archive else None,
+        "comparison_sha256": digest([provenance, archive["dataset_sha256"] if archive else seed, comparison_settings]),
         "targets": targets, "model": model, "tokenizer_model": tokenizer_model,
         "effective_config": {**_safe_config(config), **_safe({
             key: config[key] for key in ("storage", "save", "verification", "distributed", "state",
                                         "checkpoint_store", "audit")
         })},
         "relation_policy_sha256": _policy_hash(config),
-        "shared_preparation": archive["preparation"],
+        "shared_preparation": archive["preparation"] if archive else None,
     }
+    extend_budget = getattr(args, "extend_budget", None)
+    extend_minutes = getattr(args, "extend_minutes", None)
+    reset_cache = getattr(args, "reset_prompt_cache", False)
+    if (extend_budget is not None or extend_minutes is not None) and not (online_mode and args.resume):
+        raise ValueError("--extend-budget and --extend-minutes require online-full-pipeline --resume")
+    if reset_cache and (not online_mode or args.resume or args.policy != "adaptive_linucb"):
+        raise ValueError("--reset-prompt-cache is for the initial online Adaptive session")
+    if online_mode:
+        active_minutes = float(config["runtime"].get("max_minutes") or 0)
+        if not math.isfinite(active_minutes) or active_minutes <= 0:
+            raise ValueError("online runtime.max_minutes must be finite and positive")
+        retrieval_sha = retrieval_identity(configs["legacy"], provenance)
+        cache_path = run_dir.parent / f"seed-{seed}-retrieval.sqlite3"
+        manifest.update(active_minutes=active_minutes, retrieval_config_sha256=retrieval_sha,
+                        shared_retrieval_cache=cache_path.name, execution_order=list(POLICIES),
+                        comparison_settings=comparison_settings,
+                        timing_note="Legacy runs first. Shared retrieval and model cache hits can affect timing.")
     run_dir.parent.mkdir(parents=True, exist_ok=True)
-    if not args.resume:
-        run_dir.mkdir()
-    elif not (run_dir / "experiment.json").is_file():
-        raise ValueError(f"no benchmark repetition to resume in {run_dir}")
-    with run_lock(run_dir):
+    with ExitStack() as locks:
+        if online_mode:
+            locks.enter_context(run_lock(run_dir.parent))
+            if args.policy == "adaptive_linucb":
+                legacy_dir = run_dir.with_name(f"seed-{seed}-legacy")
+                if not (legacy_dir / "session.json").is_file() or not (legacy_dir / "experiment.json").is_file():
+                    raise ValueError("run Legacy first in this online workspace")
+                legacy_run = read_json(legacy_dir / "experiment.json")
+                if legacy_run["comparison_sha256"] != manifest["comparison_sha256"]:
+                    raise ValueError("online arms must use the same comparison configuration and code")
+                if not read_json(legacy_dir / "session.json").get("stop_reason"):
+                    raise ValueError("resume the interrupted Legacy session before starting Adaptive")
+            if not cache_path.is_file() and (args.policy == "adaptive_linucb" or (run_dir / "online_events.sqlite3").exists()):
+                raise ValueError("shared online retrieval cache is missing. Restore the workspace cache to continue.")
+        if not args.resume:
+            run_dir.mkdir()
+        elif not (run_dir / "experiment.json").is_file():
+            raise ValueError(f"no benchmark repetition to resume in {run_dir}")
+        locks.enter_context(run_lock(run_dir))
         path = run_dir / "experiment.json"
         session_path = run_dir / "session.json"
         previous = read_json(session_path) if session_path.exists() else {}
@@ -230,33 +290,54 @@ def run_arm(args, *, llm_factory=None, tokenizer_factory=None, interrupted=lambd
             saved = read_json(path)
             if digest(manifest) != saved["identity_sha256"]:
                 raise ValueError("benchmark inputs, configuration, or code changed since this repetition started")
-            if previous.get("stop_reason") in {"candidate_exhaustion", "frontier_exhaustion",
+            if not online_mode and previous.get("stop_reason") in {"candidate_exhaustion", "frontier_exhaustion",
                                                "token_budget", "document_budget"}:
                 return collect(run_dir)
             run_id = saved["run_id"]
         else:
             run_id = uuid4().hex
-            data = initial_bytes(archive)
+            data = initial_bytes(archive) if archive else None
             if data is not None:
                 (run_dir / "initial_facts.parquet").write_bytes(data)
                 (run_dir / "facts.parquet").write_bytes(data)
             atomic_write_json(path, {**manifest, "run_id": run_id, "identity_sha256": digest(manifest)})
+        if online_mode:
+            with closing(state.connect(run_dir / "state.db", journal_mode="DELETE")) as db:
+                budget, active_minutes = limits(db, {**manifest, "run_id": run_id},
+                                               extend_budget=extend_budget, extend_minutes=extend_minutes)
+            if (previous.get("stop_reason") in ("frontier_exhaustion", "provider_failure")
+                    or (previous.get("stop_reason") == "token_budget"
+                        and budget == previous.get("input_token_budget"))):
+                return collect(run_dir)
+            settings["total_input_tokens"] = budget
+            config["runtime"]["max_minutes"] = active_minutes
+            config["audit"]["run_id"] = run_id
         started = time.monotonic()
         elapsed_before = previous.get("elapsed_seconds", 0.0)
-        if previous.get("started_at") and not previous.get("stop_reason"):
+        if online_mode:
+            elapsed_before = max(elapsed_before, last_activity(run_dir))
+        elif previous.get("started_at") and not previous.get("stop_reason"):
             stamps = [(run_dir / name).stat().st_mtime for name in ("state.db", "state.db-wal")
                       if (run_dir / name).exists()]
             elapsed_before += max(0.0, max(stamps, default=0) - previous["started_at"])
         atomic_write_json(session_path, {"elapsed_seconds": elapsed_before, "started_at": time.time()})
         stop, error_message, pipeline_summary = "error", None, None
 
+        def active_elapsed():
+            return elapsed_before + time.monotonic() - started
+
         def time_limit_reached():
-            return bool(args.session_minutes and time.monotonic() - started >= args.session_minutes * 60)
+            return ((online_mode and active_elapsed() >= active_minutes * 60)
+                    or bool(args.session_minutes and time.monotonic() - started >= args.session_minutes * 60))
 
         def check_time():
             if interrupted():
+                if online_mode:
+                    raise BenchmarkPaused("online benchmark pause requested")
                 raise KeyboardInterrupt
             if time_limit_reached():
+                if online_mode:
+                    raise RuntimeDeadlineExceeded("online benchmark active-runtime limit reached")
                 raise SessionTimeLimit("benchmark session limit reached")
 
         try:
@@ -274,21 +355,36 @@ def run_arm(args, *, llm_factory=None, tokenizer_factory=None, interrupted=lambd
                 template["tokenizer_sha256"] = digest([tokenizer.get_vocab(), tokenizer.special_tokens_map])
             if template_path.exists() and read_json(template_path) != template:
                 raise ValueError("configured tokenizer chat template or context size changed")
+            if online_mode and args.policy == "adaptive_linucb":
+                legacy_template = legacy_dir / "tokenizer.json"
+                if legacy_template.exists() and read_json(legacy_template) != template:
+                    raise ValueError("the online arms must use the same tokenizer snapshot")
             atomic_write_json(template_path, template)
             llm = (llm_factory or build_llm)(config)
-            with closing(state.connect(run_dir / "state.db")) as db:
+            with closing(state.connect(run_dir / "state.db", journal_mode="DELETE" if online_mode else "WAL")) as db:
                 state.set_run_value(db, "run_id", run_id)
                 profile = "shared" if args.mode == "selection-only" else args.policy
-                replay = Replay(archive, profile, tokenizer=tokenizer, event=event_sink(db))
+                online = None
+                if online_mode:
+                    online = OnlineBenchmark(cache_path, retrieval_sha, run_dir, args.policy, run_id,
+                                             tokenizer, event_sink(db), active_elapsed, check_time)
+                    config["_online_recorder"] = online
+                    online.emit("session_started", input_token_budget=budget, active_minutes=active_minutes,
+                                resumed=args.resume, prompt_cache_reset_requested=reset_cache)
+                    if reset_cache:
+                        reset_prompt_cache(config)
+                        online.emit("prompt_cache_reset", outcome="success")
+                replay = online or Replay(archive, profile, tokenizer=tokenizer, event=event_sink(db))
                 if args.mode == "selection-only":
                     llm = budgeted_llm(config, db, run_id, llm, tokenizer, tokenizer_model, strict=True)
                     stop = run_selection(config, db, llm, ontology, replay, targets, run_id,
                                          check_time=check_time)
                 else:
-                    pipeline_summary = run_expand(
-                        config, db, llm, ontology, retrieval_checkpoint=replay, benchmark=replay,
-                        should_pause=lambda: interrupted() or time_limit_reached(),
-                    )
+                    with online.activity_clock() if online else nullcontext():
+                        pipeline_summary = run_expand(
+                            config, db, llm, ontology, retrieval_checkpoint=None if online else replay, benchmark=replay,
+                            should_pause=lambda: interrupted() or time_limit_reached(),
+                        )
                     raw_stop = pipeline_summary["stop_reason"]
                     stop = {
                         "frontier_empty": "frontier_exhaustion", "runtime_budget": "time_limit",
@@ -298,22 +394,37 @@ def run_arm(args, *, llm_factory=None, tokenizer_factory=None, interrupted=lambd
                         stop = "candidate_errors"
                     if interrupted() and stop == "time_limit":
                         stop = "external_interruption"
+                    if online:
+                        online.graph(db, ontology)
+                        if stop == "frontier_exhaustion" and (failure := online.retrieval_failed()):
+                            stop = "provider_failure"
+                            error_message = (f"Frozen retrieval failure for {failure.get('provider')}: "
+                                             f"{failure.get('error') or failure.get('http_status')}. "
+                                             "Check provider access and online_events.sqlite3.")
         except InputTokenBudgetExceeded:
             stop = "token_budget"
-        except SessionTimeLimit:
+        except (SessionTimeLimit, RuntimeDeadlineExceeded):
             stop = "time_limit"
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, BenchmarkPaused):
             stop = "external_interruption"
         except Exception as error:
             error_message = f"{type(error).__name__}: {error}"
             logger.exception("benchmark repetition failed")
         finally:
-            atomic_write_json(session_path, {"stop_reason": stop, "error": error_message,
-                                            "elapsed_seconds": elapsed_before + time.monotonic() - started,
-                                            "pipeline_summary": pipeline_summary})
+            session = {"stop_reason": stop, "error": error_message,
+                       "elapsed_seconds": active_elapsed(), "pipeline_summary": pipeline_summary}
+            if online_mode:
+                session.update(input_token_budget=budget, active_minutes=active_minutes)
+                if recorder := config.get("_online_recorder"):
+                    recorder.emit("session_finished", stop_reason=stop)
+            atomic_write_json(session_path, session)
         report = collect(run_dir)
         atomic_write_json(run_dir / "report.json", report)
         write_csv(run_dir / "report.csv", [{key: value for key, value in report.items() if key != "relationships"}])
+        if online_mode:
+            from .benchmark_report import write_online_candidates, write_online_minutes
+            write_online_minutes(run_dir, report)
+            write_online_candidates(run_dir)
         return report
 
 
@@ -322,9 +433,9 @@ def main(argv=None):
     actions = parser.add_subparsers(dest="command", required=True)
     for command in ("prepare", "dry-run", "run"):
         action = actions.add_parser(command)
-        action.add_argument("--mode", choices=MODES, required=True)
+        action.add_argument("--mode", choices=FROZEN_MODES if command == "prepare" else MODES, required=True)
         action.add_argument("--config", type=Path, default=REPO_ROOT / "config/selection_benchmark.yaml")
-        action.add_argument("--dataset", type=Path, required=True)
+        action.add_argument("--dataset", type=Path, required=command == "prepare")
         if command == "prepare":
             action.add_argument("--version", required=True)
             action.add_argument("--company", action="append", default=[], metavar="TIER:NAME")
@@ -340,18 +451,23 @@ def main(argv=None):
             action.add_argument("--workspace", type=Path, required=True)
             action.add_argument("--resume", action="store_true")
             action.add_argument("--session-minutes", type=float, default=0)
+            action.add_argument("--extend-budget", type=int, help="increase the cumulative online input-token ceiling")
+            action.add_argument("--extend-minutes", type=float, help="increase the cumulative online active-runtime allowance")
+            action.add_argument("--reset-prompt-cache", action="store_true", help="reset the configured vLLM cache before Adaptive")
     report_parser = actions.add_parser("report")
     report_parser.add_argument("--workspace", type=Path, required=True)
     report_parser.add_argument("--labels", type=Path)
+    report_parser.add_argument("--token-checkpoint", action="append", type=int, default=[],
+                               help="online comparison checkpoint in consumed input tokens (repeatable)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
     try:
         if args.command == "report":
-            print(export_comparison(args.workspace.resolve(), args.labels))
+            if any(value < 0 for value in args.token_checkpoint):
+                raise ValueError("token checkpoints must be nonnegative")
+            print(export_comparison(args.workspace.resolve(), args.labels, args.token_checkpoint))
             return 0
         if args.command == "run":
-            import math
-
             if not math.isfinite(args.session_minutes) or args.session_minutes < 0:
                 raise ValueError("session minutes must be finite and nonnegative")
 
@@ -370,6 +486,15 @@ def main(argv=None):
                 for sig, handler in original.items():
                     signal.signal(sig, handler)
             print(f"{report['policy']} seed {report['random_seed']}: {report['stop_reason']}")
+            if args.mode == ONLINE:
+                print(f"Input tokens consumed: {report['input_tokens']} / {report['input_token_budget']}")
+                if report["error"]:
+                    print(report["error"])
+                elif report.get("retrieval_issues"):
+                    print("Some retrieval requests failed. See retrieval_issues in report.json.")
+                return 0 if report["stop_reason"] in {
+                    "frontier_exhaustion", "token_budget", "time_limit", "document_budget",
+                } else 1
             return 0 if report["complete"] else 1
         configs = configs_for(args)
         config = configs["legacy"]
@@ -385,7 +510,14 @@ def main(argv=None):
                            initial_facts=args.initial_facts, allow_search_errors=args.allow_search_errors,
                            provenance=git_provenance())
             print(args.dataset.resolve())
+        elif args.mode == ONLINE:
+            if args.dataset is not None:
+                raise ValueError("online-full-pipeline starts from seeds and does not take --dataset")
+            print(f"{args.mode}: {len(targets)} seed targets, search tiers 0 through {config['expansion']['max_tier'] - 1}")
+            print(f"{config['expansion']['selection']['total_input_tokens']} input tokens per policy")
         else:
+            if args.dataset is None:
+                raise ValueError("this frozen benchmark mode requires --dataset")
             archive = load_dataset(args.dataset)
             validate_inputs(archive, args.mode, configs, targets)
             print(f"{args.mode}: {archive['dataset_sha256']}")

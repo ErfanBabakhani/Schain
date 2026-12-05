@@ -158,7 +158,7 @@ def test_controlled_parity_isolation_blinded_reports_and_no_network(experiment, 
     assert [row["human_reviewed_precision"] for row in comparison["repetitions"]] == [1, 1]
 
 
-@pytest.mark.parametrize("mode", benchmark_inputs.MODES)
+@pytest.mark.parametrize("mode", benchmark_inputs.FROZEN_MODES)
 @pytest.mark.parametrize("policy", benchmark_inputs.POLICIES)
 def test_budget_rejection_inside_validation_and_resume(experiment, monkeypatch, mode, policy):
     args = change(experiment, mode=mode, policy=policy, warmup=0, budget=10000, batch_size=1)

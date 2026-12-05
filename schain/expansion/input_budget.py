@@ -11,7 +11,8 @@ from ..config import REPO_ROOT
 from ..llm.provider import InputBudgetLLM, InputTokenBudgetExceeded
 
 
-def budgeted_llm(config, connection, run_id, llm, tokenizer, tokenizer_model, *, strict=False):
+def budgeted_llm(config, connection, run_id, llm, tokenizer, tokenizer_model, *, strict=False,
+                 observer=None, before_request=None):
     key = f"input_budget:{run_id}"
     selection = config["expansion"]["selection"]
     limit = int(selection["total_input_tokens"])
@@ -50,6 +51,8 @@ def budgeted_llm(config, connection, run_id, llm, tokenizer, tokenizer_model, *,
             }) + "\n")
 
     def reserve(tokens):
+        if before_request:
+            before_request()
         with lock, access() as db:
             budget = state.run_value(db, key)
             spent = int(budget["spent_estimate"])
@@ -68,6 +71,8 @@ def budgeted_llm(config, connection, run_id, llm, tokenizer, tokenizer_model, *,
                 })
                 state.set_run_value(db, key, budget)
                 log({**entry, "status": "rejected_by_budget"})
+                if observer:
+                    observer("model_rejected", **entry)
                 raise InputTokenBudgetExceeded(
                     f"input-token budget exhausted: {spent} + {tokens} > {limit}"
                 )
@@ -83,6 +88,9 @@ def budgeted_llm(config, connection, run_id, llm, tokenizer, tokenizer_model, *,
                 entry["phase"] = phase
             state.set_run_value(db, key, budget)
             log({**entry, "spent_after": budget["spent_estimate"]})
+            if observer:
+                observer("input_tokens", **entry, cumulative=budget["spent_estimate"])
+            return entry["request_index"]
 
     def output_usage(response):
         if isinstance(response, dict):
@@ -102,10 +110,13 @@ def budgeted_llm(config, connection, run_id, llm, tokenizer, tokenizer_model, *,
                     budget["output_tokens"] = budget.get("output_tokens", 0) + count
                     budget["responses_with_output_usage"] = budget.get("responses_with_output_usage", 0) + 1
                     state.set_run_value(db, key, budget)
+                    if observer:
+                        observer("output_tokens", output_tokens=count, cumulative=budget["output_tokens"])
                 break
 
     wrapped = InputBudgetLLM(
         llm, reserve, tokenizer=tokenizer, tokenizer_model=tokenizer_model,
         strict_template=strict, record_response=output_usage if strict else None,
+        observer=observer, context_window=(config.get("llm", {}).get("context_window") if observer else None),
     )
     return wrapped

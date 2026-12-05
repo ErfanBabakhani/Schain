@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 
-from .base import SearchResult, get_json, get_text
+from .base import SearchResult, get_json, get_text, request_error
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,9 @@ async def _search_duckduckgo(
     body = await get_text(client, f"{DUCKDUCKGO_URL}?{httpx.QueryParams({'q': query})}")
     if not body:
         return []
+    if any(marker in body.casefold() for marker in ('id="challenge-form"', 'anomaly-modal', 'captcha-form')):
+        request_error.set("provider_challenge")
+        return []
     return parse_duckduckgo_html(body, query, max_results)
 
 
@@ -126,6 +129,7 @@ async def search(
 
     if backend == "brave":
         if not api_key:
+            request_error.set(f"missing_environment:{API_KEY_ENV}")
             logger.warning(
                 "general_web backend is 'brave' but %s is not set; skipping this query. "
                 "Set the key in .env or use backend: duckduckgo.", API_KEY_ENV,
@@ -135,6 +139,7 @@ async def search(
     elif backend == "duckduckgo":
         results = await _search_duckduckgo(client, query, max_results)
     else:
+        request_error.set("unknown_backend")
         logger.warning("unknown general_web backend %r; skipping this query", backend)
         return []
 

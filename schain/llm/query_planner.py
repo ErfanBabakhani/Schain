@@ -11,6 +11,7 @@ from typing import Any, Optional
 from json_repair import repair_json
 
 from ..config import storage_path
+from ..checkpoint import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -193,6 +194,8 @@ def plan_upstream_queries(
                     "source": "llm",
                 }
         except Exception as error:  # noqa: BLE001
+            if config.get("_benchmark_online") and getattr(error, "stop_reason", None):
+                raise
             logger.warning("query planner failed for %s: %s; using heuristic", entity_name, error)
         finally:
             if hasattr(llm, "stage") and previous is not None:
@@ -204,7 +207,7 @@ def plan_upstream_queries(
         if " ".join(q.split()).casefold() not in used_norm
     ][:max_queries]
     try:
-        cache_path.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+        atomic_write_json(cache_path, plan)
     except OSError:
         pass
     return plan

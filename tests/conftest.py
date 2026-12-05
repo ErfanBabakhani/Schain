@@ -181,6 +181,7 @@ def _with_tmp_storage(config: dict, tmp_path: Path) -> dict:
         "verification_evidence": str(tmp_path / "processed/verification_evidence.parquet"),
         "state_db": str(tmp_path / "state/state.db"),
         "graph_export": str(tmp_path / "outputs/supply_chain_graph.v1.json"),
+        "logs": str(tmp_path / "logs"),
     }
     config.setdefault("source_reputation", {
         "enabled": True,

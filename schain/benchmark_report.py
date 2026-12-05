@@ -15,7 +15,7 @@ from uuid import uuid4
 import pandas as pd
 
 from . import state
-from .benchmark_inputs import digest
+from .benchmark_inputs import ONLINE, digest
 from .benchmark_selection import STATE_KEY
 from .checkpoint import atomic_write_json
 from .kg.support import contextualize_facts, frontier_witness
@@ -106,6 +106,10 @@ def session_status(run_dir, session):
             if error.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
                 return "active", elapsed + max(0.0, time.time() - session["started_at"])
             raise
+    if (run_dir / "online_events.sqlite3").exists():
+        from .benchmark_online import last_activity
+
+        return "external_interruption", max(elapsed, last_activity(run_dir))
     stamps = [(run_dir / name).stat().st_mtime for name in ("state.db", "state.db-wal")
               if (run_dir / name).exists()]
     return "external_interruption", elapsed + max(0.0, max(stamps, default=0) - session["started_at"])
@@ -118,6 +122,7 @@ def collect(run_dir):
     database = run_dir / "state.db"
     journal, ledger, events, full_decisions = {}, {}, [], 0
     resolutions, origins = {}, {}
+    limit_history = []
     if database.exists():
         with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as db:
             db.row_factory = sqlite3.Row
@@ -137,6 +142,8 @@ def collect(run_dir):
                 }
             if "document_origins" in tables:
                 origins = state.document_origins(db)
+            if "online_limit_history" in tables:
+                limit_history = [dict(row) for row in db.execute("SELECT * FROM online_limit_history ORDER BY id")]
     config = manifest["effective_config"]
     aliases = {**resolutions, **company_alias_ids(config["ontology"])}
     seeds = {resolve_id(row[1], aliases) for row in manifest["targets"]}
@@ -149,7 +156,7 @@ def collect(run_dir):
     mode = manifest["mode"]
     discovered = {
         endpoints: rows for endpoints, rows in supported.items()
-        if endpoints not in existing and (mode == "full-pipeline" or endpoints[1] in seeds)
+        if endpoints not in existing and (mode != "selection-only" or endpoints[1] in seeds)
     }
     doc_phases = {}
     for event in events:
@@ -179,7 +186,10 @@ def collect(run_dir):
     warmup = manifest["warmup_candidates"] if adaptive else None
     decisions = journal.get("decisions", full_decisions) if adaptive else None
     phases = {}
-    for phase in ("warmup", "greedy", "overall", "unassigned"):
+    phase_names = ("warmup", "greedy", "overall", "unassigned")
+    if mode == ONLINE:
+        phase_names += ("retrieval",)
+    for phase in phase_names:
         counts_phase = defaultdict(set)
         for event in events:
             if event["phase"] == phase:
@@ -227,6 +237,15 @@ def collect(run_dir):
     }
     if mode == "full-pipeline":
         report.update(tier_stats(supported, seeds))
+    elif mode == ONLINE:
+        budget = limit_history[-1]["new_budget"] if limit_history else manifest["input_token_budget"]
+        minutes = limit_history[-1]["new_minutes"] if limit_history else manifest["active_minutes"]
+        report.update(tier_stats(supported, seeds))
+        report.update(input_token_budget=budget, active_minutes=minutes, remaining_input_tokens=budget - spent,
+                      input_budget_reached=spent >= budget,
+                      complete=stop == "token_budget" and spent >= budget and not processing_failed,
+                      limit_history=limit_history, relation_review="system_validated",
+                      retrieval_issues=online_retrieval_issues(run_dir))
     tokenizer_path = run_dir / "tokenizer.json"
     if tokenizer_path.exists():
         report["tokenizer_config"] = read_json(tokenizer_path)
@@ -243,6 +262,138 @@ def write_csv(path, rows):
         writer.writerow({key: json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list, tuple))
                          else value for key, value in row.items()})
     path.write_text(buffer.getvalue(), encoding="utf-8", newline="")
+
+
+ONLINE_COUNTERS = (
+    "input_tokens", "output_tokens", "model_requests", "search_requests", "search_cache_hits",
+    "search_cache_misses", "search_errors", "raw_results", "unique_candidates", "download_requests",
+    "download_cache_hits", "download_errors", "snippet", "full_text", "skip", "successful_documents",
+    "failed_documents", "nodes", "companies", "edges", "supply_edges",
+    "retrieval_hit_seconds", "retrieval_miss_seconds", "llm_seconds",
+)
+
+
+def online_events(run_dir):
+    path = run_dir / "online_events.sqlite3"
+    if path.exists():
+        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as db:
+            for kind, elapsed, payload in db.execute("SELECT kind,active_seconds,payload FROM events ORDER BY id"):
+                yield kind, elapsed, json.loads(payload)
+
+
+def online_retrieval_issues(run_dir):
+    path = run_dir / "online_events.sqlite3"
+    if not path.exists():
+        return []
+    with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        return [dict(row) for row in db.execute("""SELECT kind,
+            json_extract(payload,'$.provider') AS provider, json_extract(payload,'$.error') AS error,
+            COUNT(*) AS requests FROM events
+            WHERE kind IN ('search','download','download_unavailable','canonical')
+              AND json_extract(payload,'$.error') IS NOT NULL
+            GROUP BY kind,provider,error ORDER BY kind,provider,error""")]
+
+
+def online_deltas(kind, event):
+    if kind == "input_tokens":
+        return {"input_tokens": event["input_tokens"], "model_requests": 1}
+    if kind == "output_tokens":
+        return {"output_tokens": event["output_tokens"]}
+    if kind == "model_finished":
+        return {"llm_seconds": event["duration_seconds"]}
+    if kind in ("search", "download", "canonical"):
+        hit = event.get("cache_hit", False)
+        duration_bucket = "retrieval_hit_seconds" if hit else "retrieval_miss_seconds"
+        counts = {duration_bucket: event.get("duration_seconds", 0)}
+        if kind == "search":
+            counts.update(search_requests=1, search_cache_hits=int(hit), search_cache_misses=int(not hit),
+                          search_errors=int(bool(event.get("error"))), raw_results=event.get("result_count") or 0)
+        elif kind == "download":
+            counts.update(download_requests=1, download_cache_hits=int(hit),
+                          download_errors=int(bool(event.get("error"))))
+        return counts
+    if kind == "download_unavailable":
+        return {"download_errors": 1}
+    if kind == "candidate":
+        outcome = event["outcome"]
+        if outcome == "canonical_candidate":
+            return {"unique_candidates": int(event.get("unique", False))}
+        if outcome == "selected" and event["policy"] == "legacy":
+            return {event["action"]: 1}
+        if outcome == "processed":
+            return {"successful_documents": 1}
+        if outcome in ("failed", "fetch_failed"):
+            return {"failed_documents": 1}
+    if kind == "adaptive_decision" and not (event.get("outcome") or event.get("failure_reason")):
+        if event.get("action") in ("snippet", "full_text", "skip"):
+            return {event["action"]: 1}
+    if kind == "graph":
+        return {key: len(event[key]) for key in ("nodes", "companies", "edges", "supply_edges")}
+    return {}
+
+
+def write_online_minutes(run_dir, report):
+    minutes = defaultdict(lambda: defaultdict(int))
+    for kind, elapsed, event in online_events(run_dir):
+        bucket = minutes[int(elapsed // 60)]
+        for key, delta in online_deltas(kind, event).items():
+            bucket[key] += delta
+    cumulative = dict.fromkeys(ONLINE_COUNTERS, 0)
+    rows = []
+    for minute in range(max(max(minutes, default=0), int(report["elapsed_seconds"] // 60)) + 1):
+        counts = {key: minutes[minute].get(key, 0) for key in ONLINE_COUNTERS}
+        for key, count in counts.items():
+            cumulative[key] += count
+        rows.append({"active_minute": minute, **counts,
+                     **{f"cumulative_{key}": value for key, value in cumulative.items()}})
+    write_csv(run_dir / "minutes.csv", rows)
+
+
+def write_online_candidates(run_dir):
+    candidates = {}
+    priority = {name: index for index, name in enumerate((
+        "left_unprocessed", "filtered", "duplicate", "ineligible", "selected", "deferred",
+        "skipped", "fetch_failed", "failed", "processed",
+    ))}
+    for kind, _, event in online_events(run_dir):
+        if kind != "candidate":
+            continue
+        key = tuple(event[field] for field in ("company_id", "tier", "provider", "query", "url"))
+        row = candidates.setdefault(key, {**event, "outcome": "left_unprocessed"})
+        if event.get("canonical_url"):
+            row["canonical_url"] = event["canonical_url"]
+        if event["outcome"] in ("fetched", "download_failed"):
+            row["download_outcome"] = event["outcome"]
+        if priority.get(event["outcome"], -1) >= priority[row["outcome"]]:
+            row.update(event)
+    write_csv(run_dir / "candidates.csv", list(candidates.values()))
+
+
+def online_checkpoints(runs, checkpoints):
+    groups = defaultdict(dict)
+    for path, report in runs:
+        groups[report["comparison_sha256"], report["random_seed"]][report["policy"]] = (path, report)
+    rows = []
+    for (fingerprint, seed), arms in groups.items():
+        if set(arms) != {"legacy", "adaptive_linucb"}:
+            continue
+        common = min(report["input_tokens"] for _, report in arms.values())
+        requested = checkpoints or [*range(1_000_000, common, 1_000_000), common]
+        for policy, (path, _) in arms.items():
+            events = list((event for kind, _, event in online_events(path) if kind == "graph"))
+            counts = dict.fromkeys(("nodes", "companies", "edges", "supply_edges"), 0)
+            index = 0
+            for threshold in sorted(set(requested)):
+                if threshold > common:
+                    continue
+                while index < len(events) and events[index]["input_tokens"] <= threshold:
+                    for kind in counts:
+                        counts[kind] += len(events[index][kind])
+                    index += 1
+                rows.append({"comparison_sha256": fingerprint, "seed": seed, "policy": policy,
+                             "input_token_checkpoint": threshold, **counts})
+    return rows
 
 
 def labels_for(path, valid_ids):
@@ -309,7 +460,7 @@ def paired_differences(reports):
     return output
 
 
-def export_comparison(root, labels_path=None):
+def export_comparison(root, labels_path=None, token_checkpoints=None):
     runs = sorted(path.parent for path in root.glob("*/*/experiment.json"))
     if not runs:
         raise ValueError(f"no benchmark repetitions in {root}")
@@ -350,8 +501,15 @@ def export_comparison(root, labels_path=None):
     atomic_write_json(directory / "review.json", reviewer_rows)
     write_csv(directory / "review.csv", [{**row, "label": ""} for row in reviewer_rows]
               or [{"review_id": "", "supplier_id": "", "relation": "", "buyer_id": "", "evidence": "", "label": ""}])
-    summary = aggregate(reports)
-    paired = paired_differences(reports)
+    frozen = [report for report in reports if report["mode"] != ONLINE]
+    online = [(run, report) for run, report in zip(runs, reports) if report["mode"] == ONLINE]
+    summary = aggregate(frozen)
+    paired = paired_differences(frozen)
+    if online:
+        for run, report in online:
+            write_online_minutes(run, report)
+            write_online_candidates(run)
+        write_csv(directory / "online_token_checkpoints.csv", online_checkpoints(online, token_checkpoints))
     atomic_write_json(directory / "comparison.json", {
         "repetitions": reports, "summary": summary, "paired_differences": paired,
     })

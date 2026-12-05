@@ -21,7 +21,9 @@ from .sources.base import SearchResult
 from .sources.retrieve import fetch_selected_full_text, retrieve_for_entity
 
 POLICIES = ("legacy", "adaptive_linucb")
-MODES = ("selection-only", "full-pipeline")
+FROZEN_MODES = ("selection-only", "full-pipeline")
+ONLINE = "online-full-pipeline"
+MODES = (*FROZEN_MODES, ONLINE)
 PRIMARY = tuple(_ESCALATION_LADDER[0][1])
 RESULT_FIELDS = {field.name for field in fields(SearchResult)}
 

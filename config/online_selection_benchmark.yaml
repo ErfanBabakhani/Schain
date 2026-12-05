@@ -1,0 +1,57 @@
+# Use only with schain.benchmark --mode online-full-pipeline.
+include:
+  - config/expansion.yaml
+
+runtime:
+  max_minutes: 600
+
+llm:
+  tokenizer_model: Qwen/Qwen3-4B-Instruct-2507
+  context_window: 16384
+
+expansion:
+  # The cutoff is exclusive. Tier 5 is searched and tier 6 is stored as terminal.
+  max_tier: 6
+  max_documents: null
+  max_documents_per_run: null
+  scheduling_batch_size_by_tier: {5: 4}
+  retrieval:
+    max_candidates_per_entity: 200
+    target_documents_by_tier: {5: 6}
+    max_documents_by_tier: {5: 10}
+  search:
+    tiers:
+      5:
+        expand: true
+        queries:
+          - query: 'supplies "{entity}"'
+          - query: '"supplier to" "{entity}"'
+          - query: '"{entity}" sources from supplier'
+          - query: '"{entity}" key suppliers'
+          - query: '"{entity}" procurement report'
+          - query: '"{entity}" filetype:pdf suppliers'
+  sources:
+    general_web:
+      backend: brave
+  selection:
+    total_input_tokens: 10000000
+    allowed_actions: [snippet, full_text]
+    random_seed: 42
+    warmup_candidates: 200
+    initial_action_prior: {skip: 0.30, snippet: 0.60, full_text: 0.10, both: 0}
+    target_tokens_per_candidate: 1000
+    snippet_batch_size: 10
+    embedding_model: BAAI/bge-small-en-v1.5
+    embedding_batch_size: 32
+    ner_model: en_core_web_sm
+    official_domains:
+      - bmwgroup.com
+      - toyota.com
+      - tesla.com
+      - byd.com
+      - catl.com
+      - panasonic.com
+      - lgensol.com
+      - samsungsdi.com
+      - tsmc.com
+      - nvidia.com

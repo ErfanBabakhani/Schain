@@ -89,6 +89,8 @@ def _record_adaptive_decision(config, run_id, record) -> None:
     path.mkdir(parents=True, exist_ok=True)
     with (path / f"adaptive_decisions_{run_id}.jsonl").open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False, default=float) + "\n")
+    if online := config.get("_online_recorder"):
+        online.emit("adaptive_decision", **record)
 
 
 def _affordable_action_indices(indices, choices, choice_details, remaining_tokens, max_count=None):
@@ -172,11 +174,11 @@ def _settle_adaptive_skips(connection, run_id, count, selection_cfg) -> None:
     )
 
 
-def _finish_adaptive_reservations(connection, run_id, decisions, selection_cfg):
+def _finish_adaptive_reservations(connection, run_id, decisions, selection_cfg, *, defer_batch=False):
     for decision_data in decisions:
         _release_adaptive_reservation(connection, run_id, decision_data)
         batch_share = int(decision_data.get("batch_input_tokens", 0))
-        if batch_share and not decision_data.get("cost_settled"):
+        if batch_share and not defer_batch and not decision_data.get("cost_settled"):
             _settle_adaptive_cost(
                 connection, run_id, decision_data, selection_cfg, actual_cost=batch_share,
             )
@@ -519,6 +521,9 @@ def run_expand(
     retrieval_cfg = expansion.get("retrieval") or {}
     selection_cfg = expansion.get("selection") or {}
     adaptive = selection_cfg.get("policy", "legacy") == "adaptive_linucb"
+    online = benchmark if getattr(benchmark, "online", False) else None
+    if online:
+        from ..benchmark_online import checkpoint_adaptive
     relation_policy = load_relation_evidence(
         ((config.get("validation") or {}).get("evidence") or {}).get("policy_file"))
     patience = int(retrieval_cfg.get("zero_gain_patience", 3))
@@ -552,7 +557,8 @@ def run_expand(
         raise ValueError("adaptive selection requires expansion.selection.total_input_tokens")
     if budget_limit is not None:
         llm = budgeted_llm(config, connection, run_id, llm, budget_tokenizer, tokenizer_model,
-                           strict=benchmark is not None)
+                           strict=benchmark is not None,
+                           **({"observer": online.emit, "before_request": online.check_time} if online else {}))
     if adaptive and not isinstance(llm, InputBudgetLLM):
         raise ValueError("adaptive selection requires tokenizer-based InputBudgetLLM accounting")
     if adaptive:
@@ -630,6 +636,9 @@ def run_expand(
         if found:
             summary["discovered"].setdefault(entity_name, [])
             summary["discovered"][entity_name] = list(dict.fromkeys(summary["discovered"][entity_name] + found))
+            if online:
+                online.emit("frontier_discovery", company=entity_name, company_id=entity_key,
+                            tier=tier, suppliers=found)
         checkpoint_time()
         manifest.flush()
 
@@ -638,6 +647,9 @@ def run_expand(
             stop = time_reason(estimate=True)
             if stop:
                 summary["stop_reason"] = stop
+                break
+            if online and state.run_value(connection, input_budget_key)["spent_estimate"] >= budget_limit:
+                summary["stop_reason"] = "token_budget"
                 break
             allowed = None
             docs_this_run = state.document_usage_count(connection) - docs_at_run_start
@@ -661,6 +673,8 @@ def run_expand(
                 summary["stop_reason"] = "frontier_empty"
                 break
             entity_name, entity_key, tier = row["entity_name"], row["entity_key"], int(row["tier"])
+            if online:
+                online.emit("frontier_claimed", company=entity_name, company_id=entity_key, tier=tier)
             if int(row["attempts"] or 0) == 1:
                 run_new_claims_by_tier[tier] = int(run_new_claims_by_tier.get(tier, 0)) + 1
             target, hard = _entity_document_limits(expansion, tier)
@@ -683,11 +697,14 @@ def run_expand(
                     if retrieval_checkpoint is not None else None
                 )
                 if results is None:
-                    if benchmark is not None:
+                    if benchmark is not None and not online:
                         raise RuntimeError(f"missing frozen retrieval for {entity_key} at tier {tier}")
+                    if online:
+                        llm.benchmark_phase = "retrieval"
                     results = retrieve_for_entity(
                         config, entity_name, entity_key, tier, connection, manifest,
                         llm=llm, escalation_stages=stages,
+                        **({"online": online} if online else {}),
                     )
                     if retrieval_checkpoint is not None:
                         retrieval_checkpoint.save(entity_key, tier, results, stages=stages)
@@ -787,10 +804,19 @@ def run_expand(
             if adaptive:
                 seen_key = f"adaptive_seen:{run_id}:{entity_key}"
                 seen_urls = set(state.run_value(connection, seen_key, []))
+                plan_key = f"online_adaptive_plan:{run_id}:{entity_key}"
+                action_plan = ((state.run_value(connection, plan_key) if online else None) or {"items": []})
+                if not action_plan["items"]:
+                    action_plan = {"items": []}
+                selected_urls = {record["candidate_url"] for record in action_plan["items"]}
                 candidates = []
                 for item in prepared:
                     _, candidate, _, _, known, usage, _ = item
                     url = candidate.canonical_source_url or candidate.url
+                    if selected_urls:
+                        if candidate.url in selected_urls:
+                            candidates.append(item)
+                        continue
                     if url in seen_urls:
                         continue
                     if known and known["status"] in (state.COMMITTED, state.RESOLVED) and (
@@ -803,7 +829,7 @@ def run_expand(
                     candidates.append(item)
                 candidate_count = len(candidates)
                 prepared = []
-                if candidates:
+                if candidates and not selected_urls:
                     known_companies = {
                         str(item[0]) for item in connection.execute(
                             "SELECT entity_name FROM frontier"
@@ -951,114 +977,146 @@ def run_expand(
                         prepared = []
                         action = "skip"
                     decision_count += len(candidate_indices) if pool_exhausted else len(selected_indices)
-                    state.set_run_value(connection, decision_count_key, decision_count)
                     action_counts_key = f"adaptive_action_counts:{run_id}"
                     action_counts = state.run_value(connection, action_counts_key,
                                                     {"skip": 0, "snippet": 0, "full_text": 0, "both": 0})
                     if pool_exhausted:
                         action_counts["skip"] += len(candidates)
                     else:
-                        for selected in selected_indices:
-                            action_counts[choices[selected]] += 1
-                    state.set_run_value(connection, action_counts_key, action_counts)
-                    if pool_exhausted:
-                        prepared = []
-                    else:
-                        prepared = []
-                        skipped_count = 0
                         for selected_index in selected_indices:
                             item = candidates[selected_index]
                             candidate = item[1]
                             action = choices[selected_index]
-                            url = candidate.canonical_source_url or candidate.url
-                            decision = {
-                                "run_id": run_id, "entity_id": entity_key, "entity": entity_name,
-                                "tier": tier, "document_id": item[-1], "url": url,
-                                "policy": "adaptive_linucb", "feature_version": "schain-adaptive-v1",
-                                "context": contexts[selected_index].tolist(), "action": action,
-                                "scores": choice_details[selected_index][0]["scores"],
-                                "probabilities": choice_details[selected_index][0]["probabilities"],
-                                "estimated_cost_tokens": choice_details[selected_index][1].get(action),
-                                "cost_source": ("tokenizer count with shared snippet overhead"
-                                                if action == "snippet" else "configured conservative estimate"),
-                                "phase": "warmup" if warmup else "greedy",
-                                "queue_before": virtual_price,
-                            }
-                            _record_adaptive_decision(config, run_id, decision)
-                            if action == "skip":
-                                if benchmark is not None:
-                                    benchmark.event(entity_key, tier, candidate, "skipped",
-                                                    phase=decision["phase"])
-                                seen_urls.add(url)
-                                skipped_count += 1
-                                reason = "adaptive_next_candidate"
-                                continue
-                            if action in ("full_text", "both"):
-                                had_full_text = bool(candidate.cached_full_text)
-                                if benchmark is None:
-                                    fetch_selected_full_text(candidate, config, manifest)
-                                else:
-                                    benchmark.fetch(entity_key, tier, stages, candidate)
-                                if not had_full_text and candidate.full_text_attempted:
-                                    attempt_key = f"adaptive_full_fetch_attempts:{run_id}"
-                                    state.set_run_value(connection, attempt_key,
-                                        int(state.run_value(connection, attempt_key, 0)) + 1)
-                                elif had_full_text:
-                                    reuse_key = f"adaptive_full_text_reuses:{run_id}"
-                                    state.set_run_value(connection, reuse_key,
-                                        int(state.run_value(connection, reuse_key, 0)) + 1)
-                                if not candidate.text:
-                                    decision["failure_reason"] = candidate.fetch_error or "full_text_unavailable"
-                                    _record_adaptive_decision(config, run_id, decision)
-                                    if benchmark is not None:
-                                        benchmark.event(entity_key, tier, candidate, "fetch_failed",
-                                                        phase=decision["phase"], error=decision["failure_reason"])
-                                    seen_urls.add(url)
-                                    skipped_count += 1
-                                    reason = "adaptive_next_candidate"
-                                    continue
-                                download_counts_key = f"adaptive_full_downloads:{run_id}"
-                                if not had_full_text and candidate.full_text_attempted:
-                                    state.set_run_value(connection, download_counts_key,
-                                        int(state.run_value(connection, download_counts_key, 0)) + 1)
-                                if action == "both":
-                                    candidate.text = (f"Search title and snippets:\n{candidate.title}\n"
-                                                      f"{candidate.snippet}\n\nFull document:\n{candidate.text}")
-                            else:
-                                candidate.text = None
-                            try:
-                                document = make_document(
-                                    candidate.document_text(), **document_kwargs_from_result(candidate),
-                                )
-                            except ValueError:
-                                decision["failure_reason"] = "candidate_unusable"
-                                _record_adaptive_decision(config, run_id, decision)
-                                seen_urls.add(url)
-                                skipped_count += 1
-                                reason = "adaptive_next_candidate"
-                                continue
-                            document["processing_action"] = action
-                            known = state.find_document(connection, document["content_hash"], document.get("source_url"))
-                            doc_id = known["doc_id"] if known else document["doc_id"]
-                            usage = state.document_usage(connection, doc_id, entity_key)
-                            estimated_cost = choice_details[selected_index][1][action]
-                            adaptive_decisions[doc_id] = {
-                                "context": contexts[selected_index].tolist(),
+                            action_counts[action] += 1
+                            action_plan["items"].append({
+                                "candidate_url": candidate.url,
                                 "embedding": embeddings[selected_index].tolist(),
-                                "action": action, "estimated_cost": estimated_cost,
-                                "reserved_cost": estimated_cost,
-                                "batch_input_tokens": 0, "decision": decision,
-                            }
-                            prepared.append((item[0], candidate, item[2], document, known, usage, doc_id))
-                            remaining_budget = state.run_value(connection, budget_key)
-                            remaining_budget["reserved_estimate"] += estimated_cost
-                            state.set_run_value(connection, budget_key, remaining_budget)
-                            pending_adaptive_decisions.append(adaptive_decisions[doc_id])
+                                "estimated_cost": choice_details[selected_index][1].get(action),
+                                "decision": {
+                                    "run_id": run_id, "entity_id": entity_key, "entity": entity_name,
+                                    "tier": tier, "document_id": item[-1],
+                                    "url": candidate.canonical_source_url or candidate.url,
+                                    "policy": "adaptive_linucb", "feature_version": "schain-adaptive-v1",
+                                    "context": contexts[selected_index].tolist(), "action": action,
+                                    "scores": choice_details[selected_index][0]["scores"],
+                                    "probabilities": choice_details[selected_index][0]["probabilities"],
+                                    "estimated_action_costs": choice_details[selected_index][1],
+                                    "estimated_cost_tokens": choice_details[selected_index][1].get(action),
+                                    "cost_source": ("tokenizer count with shared snippet overhead"
+                                                    if action == "snippet" else "configured conservative estimate"),
+                                    "phase": "warmup" if warmup else "greedy",
+                                    "queue_before": virtual_price,
+                                },
+                            })
+                    if online:
+                        checkpoint_adaptive(connection, plan_key, action_plan,
+                                            (decision_count_key, decision_count), (action_counts_key, action_counts))
+                    else:
+                        state.set_run_value(connection, decision_count_key, decision_count)
+                        state.set_run_value(connection, action_counts_key, action_counts)
+                if action_plan["items"]:
+                    by_url = {item[1].url: item for item in candidates}
+                    skipped_count = 0
+                    skipped_records = []
+                    budget_key = input_budget_key
+                    for record in action_plan["items"]:
+                        item = by_url[record["candidate_url"]]
+                        candidate = item[1]
+                        decision = record["decision"]
+                        action, url = decision["action"], decision["url"]
+                        if not record.get("logged"):
+                            _record_adaptive_decision(config, run_id, decision)
+                            if online:
+                                record["logged"] = True
+                                checkpoint_adaptive(connection, plan_key, action_plan)
+                        if action == "skip":
+                            if benchmark is not None:
+                                benchmark.event(entity_key, tier, candidate, "skipped",
+                                                phase=decision["phase"], action="skip")
+                            seen_urls.add(url)
+                            skipped_count += 1
+                            skipped_records.append(record)
                             reason = "adaptive_next_candidate"
-                        if skipped_count:
-                            state.set_run_value(connection, seen_key, sorted(seen_urls))
-                            _settle_adaptive_skips(connection, run_id, skipped_count, selection_cfg)
-                else:
+                            continue
+                        if action in ("full_text", "both"):
+                            had_full_text = bool(candidate.cached_full_text)
+                            if online:
+                                fetch_selected_full_text(candidate, config, manifest, online=online)
+                            elif benchmark is None:
+                                fetch_selected_full_text(candidate, config, manifest)
+                            else:
+                                benchmark.fetch(entity_key, tier, stages, candidate)
+                            if not had_full_text and candidate.full_text_attempted:
+                                attempt_key = f"adaptive_full_fetch_attempts:{run_id}"
+                                state.set_run_value(connection, attempt_key,
+                                    int(state.run_value(connection, attempt_key, 0)) + 1)
+                            elif had_full_text:
+                                reuse_key = f"adaptive_full_text_reuses:{run_id}"
+                                state.set_run_value(connection, reuse_key,
+                                    int(state.run_value(connection, reuse_key, 0)) + 1)
+                            if not candidate.text:
+                                decision["failure_reason"] = candidate.fetch_error or "full_text_unavailable"
+                                _record_adaptive_decision(config, run_id, decision)
+                                if benchmark is not None:
+                                    benchmark.event(entity_key, tier, candidate, "fetch_failed",
+                                                    phase=decision["phase"], action=action,
+                                                    error=decision["failure_reason"])
+                                if online and not candidate.full_text_attempted:
+                                    online.emit("download_unavailable", company_id=entity_key, tier=tier,
+                                                provider=candidate.provider, url=url, action=action,
+                                                error=decision["failure_reason"])
+                                seen_urls.add(url)
+                                skipped_count += 1
+                                skipped_records.append(record)
+                                reason = "adaptive_next_candidate"
+                                continue
+                            download_counts_key = f"adaptive_full_downloads:{run_id}"
+                            if not had_full_text and candidate.full_text_attempted:
+                                state.set_run_value(connection, download_counts_key,
+                                    int(state.run_value(connection, download_counts_key, 0)) + 1)
+                            if action == "both":
+                                candidate.text = (f"Search title and snippets:\n{candidate.title}\n"
+                                                  f"{candidate.snippet}\n\nFull document:\n{candidate.text}")
+                        else:
+                            candidate.text = None
+                        try:
+                            document = make_document(
+                                candidate.document_text(), **document_kwargs_from_result(candidate),
+                            )
+                        except ValueError:
+                            decision["failure_reason"] = "candidate_unusable"
+                            _record_adaptive_decision(config, run_id, decision)
+                            seen_urls.add(url)
+                            skipped_count += 1
+                            skipped_records.append(record)
+                            reason = "adaptive_next_candidate"
+                            continue
+                        document["processing_action"] = action
+                        known = state.find_document(connection, document["content_hash"], document.get("source_url"))
+                        doc_id = known["doc_id"] if known else document["doc_id"]
+                        usage = state.document_usage(connection, doc_id, entity_key)
+                        estimated_cost = record["estimated_cost"]
+                        adaptive_decisions[doc_id] = {
+                            "context": decision["context"],
+                            "embedding": record["embedding"],
+                            "action": action, "estimated_cost": estimated_cost,
+                            "reserved_cost": estimated_cost,
+                            "batch_input_tokens": 0, "decision": decision,
+                            "plan_item": record,
+                        }
+                        prepared.append((item[0], candidate, item[2], document, known, usage, doc_id))
+                        remaining_budget = state.run_value(connection, budget_key)
+                        remaining_budget["reserved_estimate"] += estimated_cost
+                        state.set_run_value(connection, budget_key, remaining_budget)
+                        pending_adaptive_decisions.append(adaptive_decisions[doc_id])
+                        reason = "adaptive_next_candidate"
+                    if skipped_count:
+                        state.set_run_value(connection, seen_key, sorted(seen_urls))
+                        _settle_adaptive_skips(connection, run_id, skipped_count, selection_cfg)
+                        if online:
+                            action_plan["items"] = [item for item in action_plan["items"] if item not in skipped_records]
+                            checkpoint_adaptive(connection, plan_key, action_plan)
+                elif not candidates:
                     reason = "adaptive_pool_exhausted"
             pool_sizes_key = f"candidate_pool_sizes:{run_id}"
             pool_sizes = state.run_value(connection, pool_sizes_key, [])
@@ -1085,7 +1143,17 @@ def run_expand(
                     state.PENDING, state.PROCESSING, state.FAILED,
                 ))
             ]
-            if len(snippet_jobs) > 1 and isinstance(llm, InputBudgetLLM):
+            saved_batch = action_plan.get("snippet_batch") if online and adaptive else None
+            if saved_batch:
+                from neo4j_graphrag.components.types import Neo4jGraph
+
+                precomputed_extractions = {
+                    doc_id: {**extraction, "graph": Neo4jGraph.model_validate(extraction["graph"])}
+                    for doc_id, extraction in saved_batch["extractions"].items()
+                }
+                for doc_id, decision_data in adaptive_decisions.items():
+                    decision_data["batch_input_tokens"] = saved_batch["shares"].get(doc_id, 0)
+            elif len(snippet_jobs) > 1 and isinstance(llm, InputBudgetLLM):
                 batch_limit = max(1, min(10, int(selection_cfg.get("snippet_batch_size", 10))))
                 batch_jobs = []
                 batch_documents = []
@@ -1128,6 +1196,8 @@ def run_expand(
                         precomputed_extractions = extract_snippet_batch(llm, batch_documents, ontology)
                         batch_outcome = "mapped"
                     except Exception as error:
+                        if online and getattr(error, "stop_reason", None):
+                            raise
                         logger.warning("snippet batch failed; retrying through per-document extraction: %s", error)
                         batch_outcome = f"fallback:{type(error).__name__}"
                     budget_after_batch = int(state.run_value(
@@ -1149,6 +1219,13 @@ def run_expand(
                         decision_data["estimated_cost"] = share
                         decision_data["batch_input_tokens"] = share
                         decision_data["batch_id"] = f"{run_id}:{entity_key}:{len(batch_sizes)}"
+                    if online:
+                        action_plan["snippet_batch"] = {
+                            "shares": {job[-1]: share for job, share in zip(batch_jobs, shares)},
+                            "extractions": {doc_id: {**extraction, "graph": extraction["graph"].model_dump(mode="json")}
+                                            for doc_id, extraction in precomputed_extractions.items()},
+                        }
+                        checkpoint_adaptive(connection, plan_key, action_plan)
                     _record_adaptive_decision(config, run_id, {
                         "run_id": run_id, "entity_id": entity_key,
                         "batch_id": f"{run_id}:{entity_key}:{len(batch_sizes)}",
@@ -1158,6 +1235,12 @@ def run_expand(
                         "outcome": batch_outcome,
                     })
             rescue_active = bool(int(row["rescue_mode"] or 0)) if "rescue_mode" in row.keys() else False
+
+            def finish_online_action(record, *updates):
+                if online and record:
+                    action_plan["items"].remove(record)
+                    checkpoint_adaptive(connection, plan_key, action_plan, *updates)
+
             for _, result, direction, document, known, usage, doc_id in prepared:
                 selected_doc_id = doc_id
                 if adaptive and selected_doc_id in adaptive_decisions:
@@ -1170,22 +1253,34 @@ def run_expand(
                 doc_id = known["doc_id"] if known else document["doc_id"]
                 if adaptive and selected_doc_id in adaptive_decisions and doc_id != selected_doc_id:
                     adaptive_decisions[doc_id] = adaptive_decisions[selected_doc_id]
+                decision_data = adaptive_decisions.get(doc_id, {})
+                plan_item = decision_data.get("plan_item") if online else None
                 usage = state.document_usage(connection, doc_id, entity_key)
                 stop = time_reason(estimate=True)
                 if stop:
                     summary["stop_reason"], reason = stop, stop
                     prompt1_drops["runtime_reserve" if stop == "runtime_reserve" else "other"] += 1
                     break
-                if known and known["status"] in (state.COMMITTED, state.RESOLVED) and (driver is None or known["status"] == state.COMMITTED):
+                resolved = known and known["status"] in (state.COMMITTED, state.RESOLVED) and (
+                    driver is None or known["status"] == state.COMMITTED
+                )
+                recovered = resolved and plan_item and "attempt_start_spent" in plan_item
+                if resolved and not recovered:
                     state.add_document_origin(connection, doc_id, entity_key, tier)
                     state.reconcile_completed_usage(connection, doc_id)
                     manifest.update_by_url(result.url, llm_status=mf.SKIPPED, dedup_status=mf.DUPLICATE_CONTENT)
                     summary["documents_skipped"] += 1
                     prompt1_drops["duplicate_content"] += 1
+                    if online:
+                        online.event(entity_key, tier, result, "duplicate", doc_id=doc_id, reason="content")
+                        online.graph(connection, ontology, doc_id=doc_id)
+                        finish_online_action(plan_item)
                     continue
-                if state.document_attempt_count(connection, doc_id) >= max_attempts:
+                if not recovered and state.document_attempt_count(connection, doc_id) >= max_attempts:
                     prompt1_drops["already_processed"] += 1
+                    finish_online_action(plan_item)
                     continue
+                attempts_before = state.document_attempt_count(connection, doc_id) if online else None
                 is_new_spend = usage is None
                 if is_new_spend:
                     used = state.document_usage_count(connection, entity_key)
@@ -1241,6 +1336,9 @@ def run_expand(
                 spent_before_document = int(state.run_value(
                     connection, input_budget_key, {"spent_estimate": 0},
                 )["spent_estimate"]) if budget_limit is not None else 0
+                if plan_item and not recovered:
+                    plan_item.update(attempt_start_spent=spent_before_document, edges_before=sorted(existing_keys))
+                    checkpoint_adaptive(connection, plan_key, action_plan)
                 if max_seconds:
                     config["_runtime_deadline_monotonic"] = time.monotonic() + max(0, max_seconds - elapsed())
                 else:
@@ -1249,22 +1347,42 @@ def run_expand(
                     decision = adaptive_decisions.get(doc_id, {}).get("decision", {})
                     llm.benchmark_phase = decision.get("phase", "overall")
                     benchmark.event(entity_key, tier, result, "selected", doc_id=doc_id,
-                                    phase=llm.benchmark_phase)
+                                    phase=llm.benchmark_phase,
+                                    action=document.get("processing_action", result.content_source
+                                                        if result.text else "snippet"))
                 manifest.mark_selected(result)
                 doc_started = time.monotonic()
                 try:
-                    document_summary = process_document(document, config, connection, llm, ontology, driver,
+                    document_summary = {} if recovered else process_document(document, config, connection, llm, ontology, driver,
                         origin_entity=entity_key, tier=tier,
                         document_index=state.document_usage_count(connection), document_budget=max_documents or None,
                         checkpoint_sink=document_checkpoint_sink, progress_sink=progress_sink,
                         precomputed_extraction=precomputed_extractions.get(document["doc_id"]))
                     if benchmark is not None and state.run_value(connection, input_budget_key).get("first_rejection"):
                         raise InputTokenBudgetExceeded("a request reached the input-token limit")
+                except KeyboardInterrupt:
+                    if online:
+                        connection.execute("UPDATE documents SET attempts=? WHERE doc_id=?", (attempts_before, doc_id))
+                        connection.commit()
+                    if plan_item and state.document_status(connection, doc_id) not in (state.RESOLVED, state.COMMITTED):
+                        current_spent = state.run_value(connection, input_budget_key)["spent_estimate"]
+                        plan_item["prior_input_tokens"] = (plan_item.get("prior_input_tokens", 0)
+                                                           + current_spent - spent_before_document)
+                        checkpoint_adaptive(connection, plan_key, action_plan)
+                    raise
                 except Exception as error:
                     doc_elapsed = time.monotonic() - doc_started
                     denied = (benchmark is not None
                               and state.run_value(connection, input_budget_key).get("first_rejection"))
-                    if adaptive and doc_id in adaptive_decisions:
+                    paused = denied or time_reason() or getattr(error, "stop_reason", None) in (
+                        "runtime_deadline", "token_budget",
+                    )
+                    if plan_item and paused:
+                        current_spent = state.run_value(connection, input_budget_key)["spent_estimate"]
+                        plan_item["prior_input_tokens"] = (plan_item.get("prior_input_tokens", 0)
+                                                           + current_spent - spent_before_document)
+                        checkpoint_adaptive(connection, plan_key, action_plan)
+                    elif adaptive and doc_id in adaptive_decisions:
                         current_spent = int(state.run_value(connection, input_budget_key,
                             {"spent_estimate": spent_before_document})["spent_estimate"])
                         decision_data = adaptive_decisions[doc_id]
@@ -1273,18 +1391,24 @@ def run_expand(
                             connection, run_id, decision_data, selection_cfg,
                             actual_cost=batch_share + max(0, current_spent - spent_before_document),
                         )
+                        finish_online_action(plan_item)
                     state.finish_document_usage(connection, doc_id, entity_key, completed=False, elapsed_seconds=doc_elapsed)
                     checkpoint_time()
                     if checkpoint_manager is not None:
                         checkpoint_manager.maybe_snapshot(
                             connection, reason=f"document_failed:{doc_id}",
                         )
-                    if benchmark is not None and not denied:
-                        benchmark.event(entity_key, tier, result, "failed", doc_id=doc_id,
-                                        phase=llm.benchmark_phase, error=str(error))
-                    manifest.record_document(result, doc_id, mf.LLM_FAILED)
-                    summary["documents_failed"] += 1
-                    if denied or time_reason() or getattr(error, "stop_reason", None) in ("runtime_deadline", "token_budget"):
+                    if benchmark is not None and (online or not denied):
+                        outcome = "deferred" if online and paused else "failed"
+                        benchmark.event(entity_key, tier, result, outcome, doc_id=doc_id,
+                                        phase=llm.benchmark_phase, error=(type(error).__name__ if online else str(error)))
+                    if not (online and paused):
+                        manifest.record_document(result, doc_id, mf.LLM_FAILED)
+                        summary["documents_failed"] += 1
+                    if paused:
+                        if online:
+                            connection.execute("UPDATE documents SET attempts=? WHERE doc_id=?", (attempts_before, doc_id))
+                            connection.commit()
                         stop_reason = "token_budget" if denied else getattr(error, "stop_reason", None)
                         summary["stop_reason"], reason = (
                             ("token_budget", "token_budget") if stop_reason == "token_budget"
@@ -1301,7 +1425,7 @@ def run_expand(
                 consecutive_failures = 0
                 # Pipeline refreshed support; reused documents add only context, not LLM spend.
                 now_keys = _origin_edge_keys(config, entity_key)
-                gained_keys = now_keys - existing_keys
+                gained_keys = now_keys - (set(plan_item["edges_before"]) if recovered else existing_keys)
                 gained = len(gained_keys)
                 summary["accepted_supply_edges"] += gained
                 existing_keys |= now_keys
@@ -1331,6 +1455,7 @@ def run_expand(
                     manifest.record_document(result, doc_id, mf.SKIPPED)
                     manifest.update_by_url(result.url, dedup_status=mf.DUPLICATE_CONTENT)
                     prompt1_drops["duplicate_content"] += 1
+                    finish_online_action(plan_item)
                     continue
                 if adaptive and doc_id in adaptive_decisions:
                     decision_data = adaptive_decisions[doc_id]
@@ -1346,7 +1471,8 @@ def run_expand(
                     }
                     adaptive_model.update(decision_data["action"],
                                           np.asarray(decision_data["context"], dtype=float), reward)
-                    state.set_run_value(connection, adaptive_state_key, adaptive_model.to_dict())
+                    if not online:
+                        state.set_run_value(connection, adaptive_state_key, adaptive_model.to_dict())
                     reward_key = f"adaptive_reward_summary:{run_id}"
                     reward_summary = state.run_value(connection, reward_key, {})
                     action_reward = reward_summary.setdefault(decision_data["action"], {
@@ -1357,16 +1483,23 @@ def run_expand(
                     action_reward["raw_reward"] += raw_reward
                     action_reward["normalized_reward"] += reward
                     action_reward["new_supply_edges"] += gained
-                    state.set_run_value(connection, reward_key, reward_summary)
                     history_key = f"adaptive_history:{run_id}:{entity_key}"
                     history = state.run_value(connection, history_key, [])
                     history.append(decision_data["embedding"])
-                    state.set_run_value(connection, history_key, history)
+                    if online:
+                        finish_online_action(plan_item, (adaptive_state_key, adaptive_model.to_dict()),
+                                             (reward_key, reward_summary), (history_key, history))
+                    else:
+                        state.set_run_value(connection, reward_key, reward_summary)
+                        state.set_run_value(connection, history_key, history)
                     current_spent = int(state.run_value(connection, input_budget_key)["spent_estimate"])
                     batch_share = int(decision_data.get("batch_input_tokens", 0))
+                    prior_input = plan_item.get("prior_input_tokens", 0) if plan_item else 0
+                    if recovered:
+                        spent_before_document = plan_item["attempt_start_spent"]
                     _settle_adaptive_cost(
                         connection, run_id, decision_data, selection_cfg,
-                        actual_cost=batch_share + max(0, current_spent - spent_before_document),
+                        actual_cost=prior_input + batch_share + max(0, current_spent - spent_before_document),
                     )
                     _record_adaptive_decision(config, run_id, {
                         **decision_data["decision"], "outcome": "processed",
@@ -1377,9 +1510,16 @@ def run_expand(
                         "queue_after": state.run_value(connection,
                             f"adaptive_virtual_price:{run_id}", 0.0),
                     })
+                    if online:
+                        online.emit("learner_updated", document_id=doc_id, action=decision_data["action"],
+                                    reward=reward, model=adaptive_model.to_dict())
                 if benchmark is not None:
                     benchmark.event(entity_key, tier, result, "processed", doc_id=doc_id,
-                                    phase=llm.benchmark_phase)
+                                    phase=llm.benchmark_phase,
+                                    action=document.get("processing_action", result.content_source
+                                                        if result.text else "snippet"))
+                if online:
+                    online.graph(connection, ontology, doc_id=doc_id)
                 manifest.record_document(result, doc_id, mf.PROCESSED, accepted_expansion_edges=gained_keys)
                 summary["documents_processed"] += 1
                 summary["documents_by_origin"][entity_name] = summary["documents_by_origin"].get(entity_name, 0) + 1
@@ -1391,7 +1531,7 @@ def run_expand(
                 # Zero-yield entities continue via rescue/escalation up to hard max.
             if pending_adaptive_decisions:
                 _finish_adaptive_reservations(
-                    connection, run_id, pending_adaptive_decisions, selection_cfg,
+                    connection, run_id, pending_adaptive_decisions, selection_cfg, defer_batch=bool(online),
                 )
                 pending_adaptive_decisions.clear()
             if not existing_keys and reason == "candidate_pool_exhausted" and rescue_enabled:
@@ -1461,7 +1601,7 @@ def run_expand(
     finally:
         if pending_adaptive_decisions:
             _finish_adaptive_reservations(
-                connection, run_id, pending_adaptive_decisions, selection_cfg,
+                connection, run_id, pending_adaptive_decisions, selection_cfg, defer_batch=bool(online),
             )
         checkpoint_time()
         manifest.flush()

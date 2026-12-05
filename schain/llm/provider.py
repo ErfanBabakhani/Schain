@@ -27,6 +27,8 @@ DEFAULT_VLLM_BASE_URL = "http://localhost:8000/v1"
 class RuntimeDeadlineExceeded(TimeoutError):
     """No new model call may start after the experiment deadline."""
 
+    stop_reason = "runtime_deadline"
+
 
 class InputTokenBudgetExceeded(RuntimeError):
     """The next LLM request would exceed the configured tokenizer-counted budget."""
@@ -40,13 +42,15 @@ class InputBudgetLLM:
     _schain_input_budget = True
 
     def __init__(self, llm, reserve_input_tokens, *, tokenizer, tokenizer_model: str,
-                 strict_template=False, record_response=None):
+                 strict_template=False, record_response=None, observer=None, context_window=None):
         self._schain_wrapped_llm = llm
         self.reserve_input_tokens = reserve_input_tokens
         self.tokenizer = tokenizer
         self.tokenizer_model = tokenizer_model
         self.strict_template = strict_template
         self.record_response = record_response
+        self.observer = observer
+        self.context_window = context_window
 
     def __getattr__(self, name):
         return getattr(self._schain_wrapped_llm, name)
@@ -96,6 +100,8 @@ class InputBudgetLLM:
 
     def input_context_limit_tokens(self) -> int | None:
         context_length = int(getattr(self.tokenizer, "model_max_length", 0) or 0)
+        if self.context_window:
+            context_length = min(context_length, self.context_window) if context_length else self.context_window
         if not 0 < context_length < 1_000_000_000:
             return None
         output_tokens = int((getattr(self, "model_params", {}) or {}).get("max_tokens", 0) or 0)
@@ -111,18 +117,56 @@ class InputBudgetLLM:
             strict_template=self.strict_template,
         )
 
+    def _begin_request(self, args, kwargs):
+        tokens = self.count_request_tokens(args, kwargs)
+        limit = self.input_context_limit_tokens() if self.context_window else None
+        if limit is not None and tokens > limit:
+            raise ValueError(f"model request has {tokens} input tokens, above the configured context allowance {limit}")
+        request_index = self.reserve_input_tokens(tokens)
+        if self.observer:
+            self.observer("model_started", request_index=request_index, input_tokens=tokens,
+                          phase=getattr(self, "benchmark_phase", "unassigned"),
+                          prompt=str(args[0] if args else kwargs.get("input", "")))
+        return request_index, time.monotonic()
+
+    def _finish_request(self, request, response=None, error=None):
+        if self.observer:
+            index, started = request
+            self.observer("model_finished", request_index=index, duration_seconds=time.monotonic() - started,
+                          error=type(error).__name__ if error else None,
+                          response=getattr(response, "content", None))
+
+    def _record_request_failure(self, request, error):
+        self._finish_request(request, error=error)
+        if self.observer and isinstance(error, Exception) and not getattr(error, "stop_reason", None):
+            # Provider error messages can include request credentials or private endpoint URLs.
+            cause = error.__cause__ or error.__context__ or error
+            status = getattr(cause, "status_code", None)
+            tag = f" HTTP {status}" if isinstance(status, int) else ""
+            raise RuntimeError(f"model request failed ({type(cause).__name__}{tag})") from None
+
     def invoke(self, *args, **kwargs):
-        self.reserve_input_tokens(self.count_request_tokens(args, kwargs))
-        response = self._schain_wrapped_llm.invoke(*args, **kwargs)
+        request = self._begin_request(args, kwargs)
+        try:
+            response = self._schain_wrapped_llm.invoke(*args, **kwargs)
+        except BaseException as error:
+            self._record_request_failure(request, error)
+            raise
         if self.record_response is not None:
             self.record_response(response)
+        self._finish_request(request, response=response)
         return response
 
     async def ainvoke(self, *args, **kwargs):
-        self.reserve_input_tokens(self.count_request_tokens(args, kwargs))
-        response = await self._schain_wrapped_llm.ainvoke(*args, **kwargs)
+        request = self._begin_request(args, kwargs)
+        try:
+            response = await self._schain_wrapped_llm.ainvoke(*args, **kwargs)
+        except BaseException as error:
+            self._record_request_failure(request, error)
+            raise
         if self.record_response is not None:
             self.record_response(response)
+        self._finish_request(request, response=response)
         return response
 
 

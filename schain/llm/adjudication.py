@@ -119,6 +119,8 @@ def adjudicate_supply_direction(
         raw = llm.invoke(prompt).content
         payload = json.loads(repair_json(raw))
     except Exception as error:  # noqa: BLE001
+        if config.get("_benchmark_online") and getattr(error, "stop_reason", None):
+            raise
         logger.warning("direction adjudication failed: %s", error)
         payload = {
             "supported": False, "supplier": None, "customer": None,
@@ -210,6 +212,8 @@ def second_pass_evidence(
             "reason": str(parsed.get("reason") or "")[:300],
         }
     except Exception as error:  # noqa: BLE001
+        if config.get("_benchmark_online") and getattr(error, "stop_reason", None):
+            raise
         logger.warning("evidence second-pass failed: %s", error)
         decision = "AMBIGUOUS"
         payload["reason"] = f"adjudication_error:{type(error).__name__}"

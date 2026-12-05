@@ -290,6 +290,8 @@ def _repair_relation(llm, row: dict[str, Any], ontology: dict[str, Any]) -> Opti
             raw = llm.invoke(prompt).content
         payload = json.loads(repair_json(raw))
     except Exception as error:  # noqa: BLE001
+        if getattr(error, "stop_reason", None):
+            raise
         raise RuntimeError("ontology repair failed; document remains retryable") from error
     decision = str(payload.get("decision") or "").lower()
     if decision == "reject" or not payload.get("evidence_support", True):
@@ -357,6 +359,8 @@ def _request_evidence_decisions(
     except Exception as error:  # noqa: BLE001
         # Transport/service failures remain operational. They must not silently turn
         # into negative scientific evidence.
+        if getattr(error, "stop_reason", None):
+            raise
         raise RuntimeError("evidence validation failed; document remains retryable") from error
     try:
         payload = json.loads(repair_json(raw))

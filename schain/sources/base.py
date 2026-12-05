@@ -115,7 +115,10 @@ async def get_json(
     try:
         response = await client.get(url, params=params, headers=headers)
         response.raise_for_status()
-        return response.json()
+        payload = response.json()
+        if isinstance(payload, dict) and payload.get("error"):
+            request_error.set("provider_api_error")
+        return payload
     except (httpx.HTTPError, ValueError) as error:
         request_error.set(type(error).__name__)
         logger.warning("request to %s failed: %s", url, error)

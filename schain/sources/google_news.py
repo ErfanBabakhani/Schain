@@ -16,7 +16,7 @@ from xml.etree import ElementTree
 
 import httpx
 
-from .base import SearchResult, get_text
+from .base import SearchResult, get_text, request_error
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +70,11 @@ async def search(
     try:
         root = ElementTree.fromstring(body)
     except ElementTree.ParseError as error:
+        request_error.set("invalid_rss_response")
         logger.warning("google_news: feed did not parse for %s: %s", query, error)
+        return []
+    if root.tag != "rss":
+        request_error.set("unexpected_rss_response")
         return []
 
     results = []
