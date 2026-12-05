@@ -90,6 +90,9 @@ def record_dataset(path, mode, configs, targets, inventory, version, *,
     profiles = POLICIES if mode == "full-pipeline" else ("shared",)
     for profile in profiles:
         config = configs["legacy" if profile == "shared" else profile]
+        record_downloads = profile == "adaptive_linucb" or (
+            profile == "shared" and "full_text" in config["expansion"]["selection"]["allowed_actions"]
+        )
         stage_sets = [PRIMARY] if profile == "shared" else [stages for _, stages in _ESCALATION_LADDER]
         items = targets if profile == "shared" else inventory
         for name, entity_key, tier in items:
@@ -122,7 +125,7 @@ def record_dataset(path, mode, configs, targets, inventory, version, *,
                             raise RuntimeError(f"recording failed for {name}: {first['provider']} "
                                                f"{first['query']!r}: {first['error']}")
                     downloads = {}
-                    if profile == "adaptive_linucb":
+                    if record_downloads:
                         for result in results:
                             # Discovery rank can vary by stage, but the download inputs cannot.
                             source = digest([result.provider, result.url, result.canonical_source_url,
@@ -235,12 +238,15 @@ class Replay:
             self.event(entity_key, tier, result, "considered")
         return candidates
 
-    def fetch(self, entity_key, tier, stages, candidate):
+    def full_text_outcome(self, entity_key, tier, stages, candidate):
         downloads = self.entry(entity_key, tier, stages)["downloads"]
-        try:
-            fetched = restore_result(downloads[result_key(candidate)])
-        except KeyError as error:
-            raise ValueError(f"missing frozen full-text outcome for {candidate.url}") from error
+        row = downloads.get(result_key(candidate))
+        return restore_result(row) if row is not None else None
+
+    def fetch(self, entity_key, tier, stages, candidate):
+        fetched = self.full_text_outcome(entity_key, tier, stages, candidate)
+        if fetched is None:
+            raise ValueError(f"missing frozen full-text outcome for {candidate.url}")
         for name in RESULT_FIELDS:
             setattr(candidate, name, getattr(fetched, name))
 

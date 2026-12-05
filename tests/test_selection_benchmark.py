@@ -2,6 +2,7 @@ import csv
 import json
 import re
 import time
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -115,8 +116,16 @@ def change(args, **kwargs):
     return SimpleNamespace(**{**vars(args), **kwargs})
 
 
+def enable_full_text(args, actions="snippet, full_text"):
+    config = args.config.read_text(encoding="utf-8")
+    config = config.replace("snippet: 1", "snippet: 0").replace("full_text: 0", "full_text: 1")
+    args.config.write_text(config + f"    allowed_actions: [{actions}]\n"
+                           "    legacy_full_text: true\n", encoding="utf-8")
+
+
 def test_controlled_parity_isolation_blinded_reports_and_no_network(experiment, monkeypatch):
     archive = freeze(experiment, monkeypatch)
+    assert all(not entry["downloads"] for entry in archive["entries"].values())
     legacy, adaptive = FakeModel(), FakeModel()
     a = run(experiment, legacy)
     b = run(change(experiment, policy="adaptive_linucb"), adaptive)
@@ -130,6 +139,8 @@ def test_controlled_parity_isolation_blinded_reports_and_no_network(experiment, 
     assert a["comparison_sha256"] == b["comparison_sha256"]
     assert a["target_coverage"] == b["target_coverage"] == 1
     assert a["effective_config"]["llm"] == b["effective_config"]["llm"]
+    for report in (a, b):
+        assert report["effective_config"]["expansion"]["selection"]["allowed_actions"] == ["snippet"]
     assert a["effective_config"]["storage"] != b["effective_config"]["storage"]
     assert a["run_id"] != b["run_id"]
     assert b["warmup_complete"] and b["learned_performance_insufficient"]
@@ -172,8 +183,11 @@ def test_budget_rejection_inside_validation_and_resume(experiment, monkeypatch, 
     assert len(model.prompts) == original_calls
 
 
-def test_resume_retains_learner_spend_and_pending_batch(experiment, monkeypatch):
+@pytest.mark.parametrize("action", ["snippet", "full_text"])
+def test_resume_retains_learner_spend_and_pending_batch(experiment, monkeypatch, action):
     args = change(experiment, policy="adaptive_linucb", warmup=1, batch_size=1)
+    if action == "full_text":
+        enable_full_text(args, "full_text")
     freeze(args, monkeypatch, count=3)
     real = benchmark_selection.process_document
     processed = 0
@@ -192,7 +206,7 @@ def test_resume_retains_learner_spend_and_pending_batch(experiment, monkeypatch)
     assert first["input_tokens"] > 0
     path = first["effective_config"]["storage"]["state_db"]
     with state.connect(Path(path)) as db:
-        assert state.run_value(db, benchmark_selection.STATE_KEY)["model"]["counts"]["snippet"] == 1
+        assert state.run_value(db, benchmark_selection.STATE_KEY)["model"]["counts"][action] == 1
     resumed_model = FakeModel()
     second = run(change(args, resume=True), resumed_model)
     assert second["complete"] and second["run_id"] == first["run_id"]
@@ -202,7 +216,7 @@ def test_resume_retains_learner_spend_and_pending_batch(experiment, monkeypatch)
     path = second["effective_config"]["storage"]["state_db"]
     with state.connect(Path(path)) as db:
         counts = state.run_value(db, benchmark_selection.STATE_KEY)["model"]["counts"]
-        assert counts == {"snippet": 3, "full_text": 0, "both": 0}
+        assert counts == {**dict.fromkeys(("snippet", "full_text", "both"), 0), action: 3}
     third = run(change(args, seed=7))
     assert third["run_id"] != first["run_id"] and third["candidate_decisions"] == 3
     assert third["requests"] == second["requests"]
@@ -235,6 +249,139 @@ def test_full_pipeline_adaptive_really_uses_frozen_body(experiment, monkeypatch)
     assert report["complete"] and report["new_supplier_relationships"] == 1, report["error"]
     assert report["pipeline_summary"]["adaptive_selection"]["model_action_counts"]["full_text"] == 1
     assert any("Archived full text." in prompt for prompt in model.prompts)
+
+
+def test_selection_only_both_policies_use_the_same_frozen_full_bodies(experiment, monkeypatch):
+    enable_full_text(experiment)
+
+    def download(result, _config):
+        result.full_text_attempted = True
+        result.text = result.snippet + " Archived full text."
+        result.canonical_source_url = result.url.replace("fixture.test", "publisher.test")
+        result.publisher_name = "Frozen publisher"
+        return result
+
+    archive = freeze(experiment, monkeypatch, downloader=download)
+    _, entity_id, tier = archive["targets"][0]
+    replay = benchmark_inputs.Replay(archive, "shared")
+    candidates = replay.load(entity_id, tier, stages=benchmark_inputs.PRIMARY)
+    for candidate in candidates:
+        fetched = replay.full_text_outcome(entity_id, tier, benchmark_inputs.PRIMARY, candidate)
+        assert fetched.text.endswith("Archived full text.") and candidate.text is None
+        assert candidate.canonical_source_url is None
+
+    processed = []
+    real = benchmark_selection.process_document
+
+    def record_document(document, *args, **kwargs):
+        assert kwargs["precomputed_extraction"] is None
+        processed.append((document["source_url"], document["text"]))
+        assert document["publisher_name"] == "Frozen publisher"
+        assert document["source_url"].startswith("https://publisher.test/")
+        assert document["origin_entity_name"] == "BMW" and kwargs["origin_entity"] == entity_id
+        assert document["processing_action"] == document["content_source"] == "full_text"
+        return real(document, *args, **kwargs)
+
+    monkeypatch.setattr(benchmark_selection, "process_document", record_document)
+    for policy in benchmark_inputs.POLICIES:
+        model = FakeModel()
+        report = run(change(experiment, policy=policy), model)
+        assert report["complete"] and report["candidates_successfully_processed"] == 2, report["error"]
+        assert report["dataset_sha256"] == archive["dataset_sha256"]
+        assert sum("Archived full text." in prompt for prompt in model.prompts) == 2
+        with closing(state.connect(Path(report["effective_config"]["storage"]["state_db"]))) as db:
+            rows = db.execute("SELECT detail FROM benchmark_events WHERE outcome IN ('selected', 'processed')")
+            details = [json.loads(row[0]) for row in rows]
+            assert [detail["action"] for detail in details] == ["full_text"] * 4
+            if policy == "adaptive_linucb":
+                assert all(detail["estimated_costs"]["full_text"] == 6000 for detail in details)
+                assert all(set(detail["estimated_costs"]) == {"snippet", "full_text"} for detail in details)
+                learned = state.run_value(db, benchmark_selection.STATE_KEY)["model"]
+                assert learned["counts"] == {"snippet": 0, "full_text": 2, "both": 0}
+                assert np.any(learned["W"][1])
+                assert not np.any([learned["W"][0], learned["W"][2]])
+    assert len(processed) == 4 and processed[:2] == processed[2:]
+
+
+@pytest.mark.parametrize("recorded_failure", [True, False])
+def test_selection_only_unavailable_full_text_falls_back_only_for_legacy(
+        experiment, monkeypatch, recorded_failure):
+    def download(result, _config):
+        result.full_text_attempted = True
+        result.fetch_error = "fixture_fetch_failed"
+        return result
+
+    if recorded_failure:
+        enable_full_text(experiment)
+    archive = freeze(experiment, monkeypatch, downloader=download)
+    if not recorded_failure:
+        enable_full_text(experiment)
+    with experiment.config.open("a", encoding="utf-8") as handle:
+        handle.write("    initial_virtual_queue: 1\n")
+    downloads = next(iter(archive["entries"].values()))["downloads"]
+    assert [row["result"]["fetch_error"] for row in downloads.values()] == (
+        ["fixture_fetch_failed"] * 2 if recorded_failure else []
+    )
+
+    legacy = run(experiment)
+    assert legacy["complete"] and legacy["candidates_successfully_processed"] == 2, legacy["error"]
+    with closing(state.connect(Path(legacy["effective_config"]["storage"]["state_db"]))) as db:
+        rows = db.execute("SELECT detail FROM benchmark_events WHERE outcome = 'processed'")
+        assert [json.loads(row[0])["action"] for row in rows] == ["snippet"] * 2
+
+    model = FakeModel()
+    adaptive = run(change(experiment, policy="adaptive_linucb"), model)
+    assert adaptive["complete"] and adaptive["candidate_decisions"] == 2, adaptive["error"]
+    assert adaptive["candidates_failed"] == 2 and adaptive["candidates_successfully_processed"] == 0
+    assert adaptive["requests"] == adaptive["input_tokens"] == 0 and not model.prompts
+    with closing(state.connect(Path(adaptive["effective_config"]["storage"]["state_db"]))) as db:
+        journal = state.run_value(db, benchmark_selection.STATE_KEY)
+        assert journal["target"] == 1 and not journal["pending"] and not journal["history"]
+        assert journal["price"] == 0
+        assert journal["model"] == benchmark_selection.LinUCB().to_dict()
+        rows = db.execute("SELECT outcome, detail FROM benchmark_events WHERE outcome != 'considered'")
+        events = [(outcome, json.loads(detail)) for outcome, detail in rows]
+        assert [outcome for outcome, _ in events] == ["fetch_failed"] * 2
+        for _, detail in events:
+            assert detail["action"] == "full_text"
+            assert detail["error"].startswith("fixture_fetch_failed" if recorded_failure
+                                              else "missing frozen full-text outcome")
+
+
+@pytest.mark.parametrize(("scores", "expected_keys"), [
+    ([(.8, .3), (.3, .9), (.7, .3)], ["1"]),
+    ([(.4, .1), (.2, .6), (.6, .1), (.8, .4)], ["3", "2"]),
+    ([(.9, .8), (.2, .6), (.7, .5)], ["0"]),
+])
+def test_selection_only_greedy_full_text_competes_with_snippet_batch(
+        experiment, monkeypatch, scores, expected_keys):
+    enable_full_text(experiment)
+    config = benchmark.configs_for(experiment)["adaptive_linucb"]
+    monkeypatch.setattr(benchmark_selection, "build_document_contexts", fake_contexts)
+    monkeypatch.setattr(benchmark_selection, "known_companies", lambda *_: set())
+    candidates_scores = iter(scores)
+
+    def choose(_learner, _context, *, estimated_costs, **_):
+        assert estimated_costs == {"snippet": 1011, "full_text": 6000}
+        snippet, full_text = next(candidates_scores)
+        action = "snippet" if snippet >= full_text else "full_text"
+        return action, {"scores": {"skip": 0, "snippet": snippet, "full_text": full_text}}
+
+    monkeypatch.setattr(benchmark_selection, "choose_action", choose)
+    eligible = {str(i): (SearchResult("fixture", "query", "title", f"https://fixture.test/{i}"), None)
+                for i in range(len(scores))}
+    llm = SimpleNamespace(count_text_tokens=lambda _: 11)
+    plan = benchmark_selection.pick_batch(config, None, llm, benchmark_selection.LinUCB(),
+                                          {"decisions": 2, "history": {}, "price": 0},
+                                          "BMW", [], "company:bmw", eligible)
+    assert [item["key"] for item in plan] == expected_keys
+
+
+@pytest.mark.parametrize("action", ["both", "skip", "unsupported"])
+def test_selection_only_rejects_unsupported_actions(experiment, action):
+    enable_full_text(experiment, f"snippet, {action}")
+    with pytest.raises(ValueError, match="selection-only allowed_actions.*snippet and full_text"):
+        benchmark.configs_for(experiment)
 
 
 def test_existing_edges_are_excluded_even_when_extracted_again(experiment, monkeypatch, tmp_path):

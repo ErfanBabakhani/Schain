@@ -53,7 +53,13 @@ def arm_config(config_path, mode, policy, seed=None, warmup=None, budget=None, b
         retrieval.update(target_documents_per_entity=0, max_documents_per_entity=None,
                          target_documents_by_tier={}, max_documents_by_tier={})
     if mode == "selection-only":
-        selection.update(allowed_actions=["snippet"], candidate_pool_policy="title_snippet")
+        allowed = selection.setdefault("allowed_actions", ["snippet"])
+        if (not isinstance(allowed, list) or not allowed
+                or any(action not in ("snippet", "full_text") for action in allowed)
+                or len(set(allowed)) != len(allowed)):
+            raise ValueError("selection-only allowed_actions must be a nonempty unique list of "
+                             "snippet and full_text. Skip is implicit.")
+        selection["candidate_pool_policy"] = "title_snippet"
         retrieval.update(zero_yield_rescue=False, max_candidates_per_domain=None)
         config.setdefault("runtime", {})["max_minutes"] = 0
     config["runtime"].update(resume=True, restart_from_scratch=False)

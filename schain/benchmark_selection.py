@@ -79,8 +79,10 @@ def known_companies(config, connection):
 def pick_batch(config, connection, llm, learner, journal, name, aliases, entity_id, eligible):
     selection = config["expansion"]["selection"]
     limit = selection["snippet_batch_size"]
+    allowed = selection["allowed_actions"]
     if learner is None:
-        return [{"key": key, "action": "snippet", "phase": "overall"} for key in list(eligible)[:limit]]
+        action = "full_text" if "full_text" in allowed and selection.get("legacy_full_text") else "snippet"
+        return [{"key": key, "action": action, "phase": "overall"} for key in list(eligible)[:limit]]
     count = journal["decisions"]
     warmup = count < selection["warmup_candidates"]
     keys = list(eligible)
@@ -100,10 +102,14 @@ def pick_batch(config, connection, llm, learner, journal, name, aliases, entity_
     decisions = []
     for index, key in enumerate(keys):
         candidate = eligible[key][0]
-        snippet = "\n".join(part for part in (candidate.title, candidate.snippet) if part)
-        cost = llm.count_text_tokens(snippet) + math.ceil(overhead / expected)
+        costs = {}
+        if "snippet" in allowed:
+            snippet = "\n".join(part for part in (candidate.title, candidate.snippet) if part)
+            costs["snippet"] = llm.count_text_tokens(snippet) + math.ceil(overhead / expected)
+        if "full_text" in allowed:
+            costs["full_text"] = int(selection.get("full_text_tokens_estimate", 4000)) + overhead
         action, details = choose_action(
-            learner, contexts[index], estimated_costs={"snippet": cost},
+            learner, contexts[index], estimated_costs=costs,
             virtual_price=journal["price"],
             cost_reference=float(selection.get("cost_reference_tokens", 1000)),
             priors=selection.get("initial_action_prior"), warmup=warmup,
@@ -113,12 +119,18 @@ def pick_batch(config, connection, llm, learner, journal, name, aliases, entity_
         )
         decisions.append({"key": key, "action": action, "phase": "warmup" if warmup else "greedy",
                           "context": contexts[index].tolist(), "embedding": embeddings[index].tolist(),
-                          **details})
+                          "estimated_costs": costs, **details})
     if warmup:
         return decisions
-    positive = [item for item in decisions if item["action"] == "snippet"]
-    positive.sort(key=lambda item: -item["scores"]["snippet"])
-    return positive[:limit] if positive else decisions
+    positive = [item for item in decisions if item["action"] != "skip"]
+    if not positive:
+        return decisions
+    positive.sort(key=lambda item: -item["scores"][item["action"]])
+    if positive[0]["action"] == "full_text":
+        return positive[:1]
+    full_score = max(item["scores"].get("full_text", -math.inf) for item in positive)
+    return [item for item in positive if item["action"] == "snippet"
+            and item["scores"]["snippet"] >= full_score][:limit]
 
 
 def cache_batch(config, llm, ontology, connection, budget_key, entity_id, plan, candidates):
@@ -191,6 +203,12 @@ def run_selection(config, connection, llm, ontology, replay, targets, run_id, *,
             cost - float(selection["target_tokens_per_candidate"])
         ) / float(selection.get("cost_reference_tokens", 1000)))
 
+    def complete_decision(key):
+        journal["decisions"] += 1
+        journal["done"].append(key)
+        journal["pending"].pop(0)
+        checkpoint()
+
     checkpoint()
     while journal["target"] < len(targets):
         check_time()
@@ -220,6 +238,14 @@ def run_selection(config, connection, llm, ontology, replay, targets, run_id, *,
                 journal["pending"] = pick_batch(
                     config, connection, llm, learner, journal, name, aliases, entity_id, eligible,
                 )
+                if not adaptive:
+                    # Resolve fallbacks before planning the usual Legacy snippet batch.
+                    for item in journal["pending"]:
+                        if item["action"] == "full_text":
+                            result = eligible[item["key"]][0]
+                            fetched = replay.full_text_outcome(entity_id, tier, PRIMARY, result)
+                            if fetched is None or not fetched.text:
+                                item["action"] = "snippet"
                 journal["batch_plan"] = [dict(item) for item in journal["pending"]]
                 checkpoint()
             plan = journal["batch_plan"]
@@ -233,12 +259,26 @@ def run_selection(config, connection, llm, ontology, replay, targets, run_id, *,
             while journal["pending"]:
                 check_time()
                 item = journal["pending"][0]
-                key, phase = item["key"], item["phase"]
+                key, action, phase = item["key"], item["action"], item["phase"]
                 result, doc = candidates[key]
-                if item["action"] == "skip":
-                    replay.event(entity_id, tier, result, "skipped", phase=phase)
+                detail = {"phase": phase, "action": action}
+                if "estimated_costs" in item:
+                    detail["estimated_costs"] = item["estimated_costs"]
+                if action == "skip":
+                    replay.event(entity_id, tier, result, "skipped", **detail)
                     settle(0)
                 else:
+                    if action == "full_text":
+                        fetched = replay.full_text_outcome(entity_id, tier, PRIMARY, result)
+                        if fetched is None or not fetched.text:
+                            error = (f"missing frozen full-text outcome for {result.url}" if fetched is None
+                                     else fetched.fetch_error or "full_text_unavailable")
+                            replay.event(entity_id, tier, result, "fetch_failed", error=error, **detail)
+                            settle(0)
+                            complete_decision(key)
+                            continue
+                        doc = make_document(fetched.text, **document_kwargs_from_result(fetched))
+                        doc.update(processing_action=action, origin_entity_name=name)
                     doc_id = doc["doc_id"]
                     if "spent_before" not in item:
                         duplicate = state.find_document(connection, doc["content_hash"], doc.get("source_url"))
@@ -246,18 +286,15 @@ def run_selection(config, connection, llm, ontology, replay, targets, run_id, *,
                             record_duplicate(duplicate, result, phase)
                             if adaptive:
                                 settle(shares.get(key, 0))
-                            journal["decisions"] += 1
-                            journal["done"].append(key)
-                            journal["pending"].pop(0)
-                            checkpoint()
+                            complete_decision(key)
                             continue
                         item.update(spent_before=spent(), edges_before=sorted(_origin_edge_keys(config, entity_id)))
                         checkpoint()
-                    replay.event(entity_id, tier, result, "selected", doc_id=doc_id, phase=phase)
+                    replay.event(entity_id, tier, result, "selected", doc_id=doc_id, **detail)
                     try:
                         process_document(
                             doc, config, connection, llm, ontology, origin_entity=entity_id, tier=tier,
-                            precomputed_extraction=extracted.get(doc_id),
+                            precomputed_extraction=extracted.get(doc_id) if action == "snippet" else None,
                         )
                         if state.run_value(connection, budget_key).get("first_rejection"):
                             raise InputTokenBudgetExceeded("a request reached the input-token limit")
@@ -267,23 +304,20 @@ def run_selection(config, connection, llm, ontology, replay, targets, run_id, *,
                         if state.run_value(connection, budget_key).get("first_rejection"):
                             raise InputTokenBudgetExceeded("a request reached the input-token limit") from error
                         replay.event(entity_id, tier, result, "failed", doc_id=doc_id,
-                                     phase=phase, error=str(error))
+                                     error=str(error), **detail)
                     else:
                         gained = len(_origin_edge_keys(config, entity_id) - set(item["edges_before"]))
                         replay.event(entity_id, tier, result, "processed", doc_id=doc_id,
-                                     phase=phase, gained=gained)
+                                     gained=gained, **detail)
                         if adaptive:
                             weights = selection.get("reward_weights") or {}
                             reward = normalize_reward(gained * float(weights.get("new_supply_edge", 1)),
                                                       float(weights.get("clip_max", 5)))
-                            learner.update("snippet", np.asarray(item["context"]), reward)
+                            learner.update(item["action"], np.asarray(item["context"]), reward)
                             journal["history"].setdefault(entity_id, []).append(item["embedding"])
                     if adaptive:
                         settle(spent() - item["spent_before"] + shares.get(key, 0))
-                journal["decisions"] += 1
-                journal["done"].append(key)
-                journal["pending"].pop(0)
-                checkpoint()
+                complete_decision(key)
         journal.update(target=journal["target"] + 1, done=[])
         checkpoint()
     if storage_path(config, "extracted_facts").exists():
