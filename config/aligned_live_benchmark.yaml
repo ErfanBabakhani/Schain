@@ -1,0 +1,11 @@
+# Matched three-paid-mode comparison. Adaptive retains its own native controller and batching.
+include:
+  - config/online_selection_benchmark.yaml
+
+benchmark:
+  policies: [adaptive_linucb, aligned_linucb]
+
+expansion:
+  selection:
+    allowed_actions: [snippet, full_text, both]
+    initial_action_prior: {skip: 0.30, snippet: 0.60, full_text: 0.05, both: 0.05}

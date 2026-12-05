@@ -194,7 +194,7 @@ def plan_upstream_queries(
                     "source": "llm",
                 }
         except Exception as error:  # noqa: BLE001
-            if config.get("_benchmark_online") and getattr(error, "stop_reason", None):
+            if (config.get("_benchmark_online") or config.get("_strict_selection_feedback")) and getattr(error, "stop_reason", None):
                 raise
             logger.warning("query planner failed for %s: %s; using heuristic", entity_name, error)
         finally:

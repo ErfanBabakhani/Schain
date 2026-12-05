@@ -8,7 +8,7 @@ import threading
 
 from .. import state
 from ..config import REPO_ROOT
-from ..llm.provider import InputBudgetLLM, InputTokenBudgetExceeded
+from ..llm.provider import InputBudgetLLM, InputTokenBudgetExceeded, TransactionTokenLimitExceeded
 
 
 def budgeted_llm(config, connection, run_id, llm, tokenizer, tokenizer_model, *, strict=False,
@@ -76,6 +76,13 @@ def budgeted_llm(config, connection, run_id, llm, tokenizer, tokenizer_model, *,
                 raise InputTokenBudgetExceeded(
                     f"input-token budget exhausted: {spent} + {tokens} > {limit}"
                 )
+            transaction = getattr(wrapped, "aligned_transaction", None)
+            if transaction and spent + tokens > transaction["ceiling"]:
+                transaction["rejected"] = True
+                log({**entry, "status": "rejected_by_transaction_cap"})
+                if observer:
+                    observer("model_rejected", **entry, reason="transaction_budget")
+                raise TransactionTokenLimitExceeded("aligned transaction input-token ceiling reached")
             budget["spent_estimate"] = spent + int(tokens)
             budget["requests"] = entry["request_index"]
             if strict:
@@ -117,6 +124,7 @@ def budgeted_llm(config, connection, run_id, llm, tokenizer, tokenizer_model, *,
     wrapped = InputBudgetLLM(
         llm, reserve, tokenizer=tokenizer, tokenizer_model=tokenizer_model,
         strict_template=strict, record_response=output_usage if strict else None,
-        observer=observer, context_window=(config.get("llm", {}).get("context_window") if observer else None),
+        observer=observer, context_window=(config.get("llm", {}).get("context_window")
+                                           if observer or selection.get("policy") == "aligned_linucb" else None),
     )
     return wrapped

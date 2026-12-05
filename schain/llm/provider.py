@@ -36,6 +36,12 @@ class InputTokenBudgetExceeded(RuntimeError):
     stop_reason = "token_budget"
 
 
+class TransactionTokenLimitExceeded(RuntimeError):
+    """An aligned document hit its execution ceiling before the next request."""
+
+    stop_reason = "transaction_budget"
+
+
 class InputBudgetLLM:
     """LLM proxy that counts configured-model input tokens before each request."""
 

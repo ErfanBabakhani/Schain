@@ -595,7 +595,7 @@ async def retrieve_async(
     relevance = relevance_settings(expansion)
     retrieval_cfg = expansion.get("retrieval") or {}
     selection_cfg = expansion.get("selection") or {}
-    adaptive = selection_cfg.get("policy") == "adaptive_linucb"
+    adaptive = selection_cfg.get("policy") in ("adaptive_linucb", "aligned_linucb")
     metadata_pool = adaptive or selection_cfg.get("candidate_pool_policy") == "title_snippet"
     # Online always consults the immutable shared provider outcomes. Arm-local
     # Parquet contains enriched rows and cannot stand in for the raw response.

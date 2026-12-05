@@ -8,14 +8,14 @@ import io
 import json
 import os
 import sqlite3
-from statistics import mean, stdev
+from statistics import mean, pvariance, stdev
 import time
 from uuid import uuid4
 
 import pandas as pd
 
 from . import state
-from .benchmark_inputs import ONLINE, digest
+from .benchmark_inputs import ALIGNED, ONLINE, THEORY, digest
 from .benchmark_selection import STATE_KEY
 from .checkpoint import atomic_write_json
 from .kg.support import contextualize_facts, frontier_witness
@@ -117,11 +117,15 @@ def session_status(run_dir, session):
 
 def collect(run_dir):
     manifest = read_json(run_dir / "experiment.json")
+    if manifest["mode"] == THEORY:
+        from .benchmark_theory import collect_theory
+
+        return collect_theory(run_dir, manifest)
     status_file = run_dir / "session.json"
     session = read_json(status_file) if status_file.exists() else {}
     database = run_dir / "state.db"
     journal, ledger, events, full_decisions = {}, {}, [], 0
-    resolutions, origins = {}, {}
+    resolutions, origins, aligned = {}, {}, {}
     limit_history = []
     if database.exists():
         with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as db:
@@ -132,6 +136,8 @@ def collect(run_dir):
                 ledger = state.run_value(db, f"input_budget:{run_id}", {})
                 journal = state.run_value(db, STATE_KEY, {})
                 full_decisions = state.run_value(db, f"adaptive_candidate_decisions:{run_id}", 0)
+                if manifest["policy"] == ALIGNED:
+                    aligned = state.run_value(db, "aligned_selection", {})
             if "benchmark_events" in tables:
                 events = [dict(row) for row in db.execute("SELECT * FROM benchmark_events ORDER BY rowid")]
             if "entity_resolution" in tables:
@@ -246,6 +252,19 @@ def collect(run_dir):
                       complete=stop == "token_budget" and spent >= budget and not processing_failed,
                       limit_history=limit_history, relation_review="system_validated",
                       retrieval_issues=online_retrieval_issues(run_dir))
+        if aligned:
+            closed = list(aligned["closed"].values())
+            costs = [row["cumulative_batch_charge"] for row in closed]
+            report.update(candidate_decisions=aligned["decisions"], cumulative_operational_reward=aligned["reward"],
+                          reward_per_input_token=aligned["reward"] / spent if spent else None,
+                          paid_observations=aligned["model"]["counts"], confidence_width_sum=aligned["width"],
+                          selection_input_tokens=aligned["charged"], nonselection_input_tokens=aligned["nonselection"],
+                          unsettled_input_tokens=spent - aligned["charged"] - aligned["nonselection"],
+                          transaction_outcomes=aligned["outcomes"], closed_arrivals=len(closed),
+                          batch_spend_variance=pvariance(costs) if costs else None,
+                          open_arrival=aligned["current"]["arrival_id"] if aligned["current"] else None,
+                          pending_decision=aligned["pending"]["decision_id"] if aligned["pending"] else None,
+                          controller=aligned["spec"])
     tokenizer_path = run_dir / "tokenizer.json"
     if tokenizer_path.exists():
         report["tokenizer_config"] = read_json(tokenizer_path)
@@ -328,6 +347,8 @@ def online_deltas(kind, event):
     if kind == "adaptive_decision" and not (event.get("outcome") or event.get("failure_reason")):
         if event.get("action") in ("snippet", "full_text", "skip"):
             return {event["action"]: 1}
+    if kind == "aligned_decision":
+        return {event["action"]: 1}
     if kind == "graph":
         return {key: len(event[key]) for key in ("nodes", "companies", "edges", "supply_edges")}
     return {}
@@ -376,7 +397,7 @@ def online_checkpoints(runs, checkpoints):
         groups[report["comparison_sha256"], report["random_seed"]][report["policy"]] = (path, report)
     rows = []
     for (fingerprint, seed), arms in groups.items():
-        if set(arms) != {"legacy", "adaptive_linucb"}:
+        if len(arms) < 2:
             continue
         common = min(report["input_tokens"] for _, report in arms.values())
         requested = checkpoints or [*range(1_000_000, common, 1_000_000), common]
@@ -474,7 +495,7 @@ def export_comparison(root, labels_path=None, token_checkpoints=None):
     mapping = {}
     memberships = defaultdict(set)
     for report in reports:
-        for edge in report["relationships"]:
+        for edge in report.get("relationships", []):
             key = edge["supplier_id"], edge["buyer_id"]
             review_id = prior_ids.setdefault(key, uuid4().hex)
             entry = review.setdefault(review_id, {"review_id": review_id, "supplier_id": key[0],
@@ -486,6 +507,8 @@ def export_comparison(root, labels_path=None, token_checkpoints=None):
             memberships[review_id].add(report["run_id"])
     labels = labels_for(labels_path, set(review))
     for report, run in zip(reports, runs):
+        if report["mode"] == THEORY:
+            continue
         reviewed = [labels[review_id] for review_id, members in memberships.items()
                     if report["run_id"] in members and labels.get(review_id) is not None]
         report["human_reviewed_precision"] = sum(reviewed) / len(reviewed) if reviewed else None
@@ -501,8 +524,9 @@ def export_comparison(root, labels_path=None, token_checkpoints=None):
     atomic_write_json(directory / "review.json", reviewer_rows)
     write_csv(directory / "review.csv", [{**row, "label": ""} for row in reviewer_rows]
               or [{"review_id": "", "supplier_id": "", "relation": "", "buyer_id": "", "evidence": "", "label": ""}])
-    frozen = [report for report in reports if report["mode"] != ONLINE]
+    frozen = [report for report in reports if report["mode"] not in (ONLINE, THEORY)]
     online = [(run, report) for run, report in zip(runs, reports) if report["mode"] == ONLINE]
+    theory = [report for report in reports if report["mode"] == THEORY]
     summary = aggregate(frozen)
     paired = paired_differences(frozen)
     if online:
@@ -510,6 +534,8 @@ def export_comparison(root, labels_path=None, token_checkpoints=None):
             write_online_minutes(run, report)
             write_online_candidates(run)
         write_csv(directory / "online_token_checkpoints.csv", online_checkpoints(online, token_checkpoints))
+    if theory:
+        write_csv(directory / "theory_repetitions.csv", theory)
     atomic_write_json(directory / "comparison.json", {
         "repetitions": reports, "summary": summary, "paired_differences": paired,
     })

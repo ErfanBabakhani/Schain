@@ -5,6 +5,15 @@ include:
 runtime:
   max_minutes: 600
 
+# Only used by --policy aligned_linucb. Historical Legacy and Adaptive settings stay above/below this block.
+benchmark:
+  aligned_selection:
+    warmup_candidates: 0
+    snippet_batch_size: 1
+    confidence: {mode: heuristic, alpha: 0.5}
+    budget_controller: {horizon_mode: forecast, expected_batches: 50, gain_coefficient: 1.0}
+    cost_model: {type: actual_tokens}
+
 llm:
   tokenizer_model: Qwen/Qwen3-4B-Instruct-2507
   context_window: 16384

@@ -1,0 +1,20 @@
+# Fixed-charge replay takes B, K, and action masks from the frozen manifest.
+expansion:
+  selection:
+    policy: aligned_linucb
+    warmup_candidates: 0
+    snippet_batch_size: 1
+    ridge_lambda: 1.0
+    confidence:
+      mode: self_normalized
+      failure_probability: 0.01
+      noise_scale: 0.5
+      # Use 1 for the bounded-intercept synthetic fixture. Supply a justified
+      # bound for any different reference model before interpreting confidence.
+      parameter_norm_bound: null
+    budget_controller:
+      horizon_mode: fixed
+      cost_reference_tokens: 1000
+      gain_coefficient: 1.0
+    cost_model: {type: deterministic_manifest}
+    diagnostics: {decision_trace: true, structural: true, allocation: true}

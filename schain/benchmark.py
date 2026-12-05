@@ -15,14 +15,15 @@ from uuid import uuid4
 
 from . import state
 from .benchmark_inputs import (
-    FROZEN_MODES, MODES, ONLINE, POLICIES, PRIMARY, Replay, digest, initial_bytes, load_dataset,
+    ALIGNED, FROZEN_MODES, MODES, ONLINE, ONLINE_POLICIES, POLICIES, PRIMARY, THEORY, THEORY_POLICIES,
+    Replay, digest, initial_bytes, load_dataset,
     record_dataset, result_key, retrieval_fingerprint, targets_for,
 )
 from .benchmark_online import BenchmarkPaused, OnlineBenchmark, last_activity, limits, reset_prompt_cache, retrieval_identity
 from .benchmark_report import collect, export_comparison, read_json, write_csv
 from .benchmark_selection import run_selection
 from .checkpoint import atomic_write_json
-from .config import REPO_ROOT, load_config, validate_expansion_config
+from .config import REPO_ROOT, _deep_merge, load_config, validate_expansion_config
 from .documents import normalize_url
 from .expansion.input_budget import budgeted_llm
 from .expansion.loop import run_expand
@@ -42,15 +43,20 @@ def arm_config(config_path, mode, policy, seed=None, warmup=None, budget=None, b
     config = load_config(config_path)
     expansion = config["expansion"]
     selection = expansion.setdefault("selection", {})
+    if policy == ALIGNED:
+        preset = (config.get("benchmark") or {}).get("aligned_selection") or {}
+        selection = expansion["selection"] = _deep_merge(selection, preset)
+        warmup = batch_size = None
     selection["policy"] = policy
     for key, provided, default in (
         ("total_input_tokens", budget, 200000), ("random_seed", seed, 42),
-        ("warmup_candidates", warmup, 200), ("snippet_batch_size", batch_size, 10),
+        ("warmup_candidates", warmup, 0 if policy == ALIGNED else 200),
+        ("snippet_batch_size", batch_size, 1 if policy == ALIGNED else 10),
     ):
         selection[key] = int(selection.get(key, default) if provided is None else provided)
     selection.setdefault("target_tokens_per_candidate", 1000)
     retrieval = expansion.setdefault("retrieval", {})
-    if mode == "selection-only" or policy == "adaptive_linucb":
+    if mode == "selection-only" or policy in ("adaptive_linucb", ALIGNED):
         expansion.update(max_documents=None, max_documents_per_run=None)
         retrieval.update(target_documents_per_entity=0, max_documents_per_entity=None,
                          target_documents_by_tier={}, max_documents_by_tier={})
@@ -66,8 +72,11 @@ def arm_config(config_path, mode, policy, seed=None, warmup=None, budget=None, b
         config.setdefault("runtime", {})["max_minutes"] = 0
     if mode == ONLINE:
         allowed = selection.setdefault("allowed_actions", ["snippet", "full_text"])
-        if not isinstance(allowed, list) or sorted(map(str, allowed)) != ["full_text", "snippet"]:
-            raise ValueError("online-full-pipeline requires allowed_actions [snippet, full_text]. Skip is implicit.")
+        expected = ["full_text", "snippet"]
+        if (config.get("benchmark") or {}).get("policies") == ["adaptive_linucb", ALIGNED]:
+            expected = ["both", *expected]
+        if not isinstance(allowed, list) or sorted(map(str, allowed)) != expected:
+            raise ValueError(f"online configuration requires allowed_actions {expected}. Skip is implicit.")
         if policy == "legacy":
             selection.pop("candidate_pool_policy", None)
         window = config["llm"].get("context_window")
@@ -107,9 +116,15 @@ def isolate(config, directory):
 
 
 def configs_for(args):
+    policies = POLICIES
+    if args.mode == ONLINE:
+        opts = load_config(args.config).get("benchmark") or {}
+        policies = tuple(opts.get("policies") or (ONLINE_POLICIES if opts.get("aligned_selection") else POLICIES))
+        if policies not in (POLICIES, ONLINE_POLICIES, ("adaptive_linucb", ALIGNED)):
+            raise ValueError("unsupported online benchmark policy roster")
     return {policy: arm_config(args.config, args.mode, policy, getattr(args, "seed", None),
                                getattr(args, "warmup", None), getattr(args, "budget", None),
-                               getattr(args, "batch_size", None)) for policy in POLICIES}
+                               getattr(args, "batch_size", None)) for policy in policies}
 
 
 def inventory_for(targets, entries, ontology, max_tier):
@@ -196,7 +211,15 @@ def event_sink(connection):
 
 
 def run_arm(args, *, llm_factory=None, tokenizer_factory=None, interrupted=lambda: False):
+    if args.mode == THEORY:
+        from .benchmark_theory import run_theory
+
+        return run_theory(args, interrupted=interrupted)
+    if getattr(args, "parameter_norm_bound", None) is not None or getattr(args, "replay_order", "chronological") != "chronological":
+        raise ValueError("--parameter-norm-bound and --replay-order are for theory-replay")
     configs = configs_for(args)
+    if args.policy not in configs:
+        raise ValueError(f"{args.policy} is not enabled for this benchmark configuration")
     config = configs[args.policy]
     online_mode = args.mode == ONLINE
     if online_mode and getattr(args, "dataset", None) is not None:
@@ -249,34 +272,40 @@ def run_arm(args, *, llm_factory=None, tokenizer_factory=None, interrupted=lambd
     extend_budget = getattr(args, "extend_budget", None)
     extend_minutes = getattr(args, "extend_minutes", None)
     reset_cache = getattr(args, "reset_prompt_cache", False)
+    acknowledge = getattr(args, "acknowledge_censored", None)
+    if acknowledge is not None and not (online_mode and args.policy == ALIGNED and args.resume):
+        raise ValueError("--acknowledge-censored requires online aligned_linucb --resume")
+    if acknowledge is not None:
+        config["_aligned_acknowledge_censored"] = acknowledge
     if (extend_budget is not None or extend_minutes is not None) and not (online_mode and args.resume):
         raise ValueError("--extend-budget and --extend-minutes require online-full-pipeline --resume")
-    if reset_cache and (not online_mode or args.resume or args.policy != "adaptive_linucb"):
-        raise ValueError("--reset-prompt-cache is for the initial online Adaptive session")
+    if reset_cache and (not online_mode or args.resume or args.policy == next(iter(configs))):
+        raise ValueError("--reset-prompt-cache is for the initial session of a later online arm")
     if online_mode:
         active_minutes = float(config["runtime"].get("max_minutes") or 0)
         if not math.isfinite(active_minutes) or active_minutes <= 0:
             raise ValueError("online runtime.max_minutes must be finite and positive")
-        retrieval_sha = retrieval_identity(configs["legacy"], provenance)
+        retrieval_sha = retrieval_identity(next(iter(configs.values())), provenance)
         cache_path = run_dir.parent / f"seed-{seed}-retrieval.sqlite3"
         manifest.update(active_minutes=active_minutes, retrieval_config_sha256=retrieval_sha,
-                        shared_retrieval_cache=cache_path.name, execution_order=list(POLICIES),
+                        shared_retrieval_cache=cache_path.name, execution_order=list(configs),
                         comparison_settings=comparison_settings,
-                        timing_note="Legacy runs first. Shared retrieval and model cache hits can affect timing.")
+                        timing_note="Arms run in recorded order. Shared retrieval and model cache hits can affect timing.")
     run_dir.parent.mkdir(parents=True, exist_ok=True)
     with ExitStack() as locks:
         if online_mode:
             locks.enter_context(run_lock(run_dir.parent))
-            if args.policy == "adaptive_linucb":
-                legacy_dir = run_dir.with_name(f"seed-{seed}-legacy")
-                if not (legacy_dir / "session.json").is_file() or not (legacy_dir / "experiment.json").is_file():
-                    raise ValueError("run Legacy first in this online workspace")
-                legacy_run = read_json(legacy_dir / "experiment.json")
-                if legacy_run["comparison_sha256"] != manifest["comparison_sha256"]:
+            earlier = tuple(configs)[:tuple(configs).index(args.policy)]
+            earlier_dirs = [run_dir.with_name(f"seed-{seed}-{policy}") for policy in earlier]
+            for policy, arm_dir in zip(earlier, earlier_dirs):
+                if not (arm_dir / "session.json").is_file() or not (arm_dir / "experiment.json").is_file():
+                    raise ValueError(f"run {policy} first in this online workspace")
+                other_run = read_json(arm_dir / "experiment.json")
+                if other_run["comparison_sha256"] != manifest["comparison_sha256"]:
                     raise ValueError("online arms must use the same comparison configuration and code")
-                if not read_json(legacy_dir / "session.json").get("stop_reason"):
-                    raise ValueError("resume the interrupted Legacy session before starting Adaptive")
-            if not cache_path.is_file() and (args.policy == "adaptive_linucb" or (run_dir / "online_events.sqlite3").exists()):
+                if not read_json(arm_dir / "session.json").get("stop_reason"):
+                    raise ValueError(f"resume the interrupted {policy} session before starting another arm")
+            if not cache_path.is_file() and (earlier or (run_dir / "online_events.sqlite3").exists()):
                 raise ValueError("shared online retrieval cache is missing. Restore the workspace cache to continue.")
         if not args.resume:
             run_dir.mkdir()
@@ -355,9 +384,9 @@ def run_arm(args, *, llm_factory=None, tokenizer_factory=None, interrupted=lambd
                 template["tokenizer_sha256"] = digest([tokenizer.get_vocab(), tokenizer.special_tokens_map])
             if template_path.exists() and read_json(template_path) != template:
                 raise ValueError("configured tokenizer chat template or context size changed")
-            if online_mode and args.policy == "adaptive_linucb":
-                legacy_template = legacy_dir / "tokenizer.json"
-                if legacy_template.exists() and read_json(legacy_template) != template:
+            for arm_dir in earlier_dirs if online_mode else ():
+                other_template = arm_dir / "tokenizer.json"
+                if other_template.exists() and read_json(other_template) != template:
                     raise ValueError("the online arms must use the same tokenizer snapshot")
             atomic_write_json(template_path, template)
             llm = (llm_factory or build_llm)(config)
@@ -390,6 +419,12 @@ def run_arm(args, *, llm_factory=None, tokenizer_factory=None, interrupted=lambd
                         "frontier_empty": "frontier_exhaustion", "runtime_budget": "time_limit",
                         "runtime_reserve": "time_limit", "pause_requested": "time_limit",
                     }.get(raw_stop, raw_stop or "error")
+                    if stop == "unresolved_transaction":
+                        from .expansion.aligned import CHECKPOINT
+
+                        decision = state.run_value(db, CHECKPOINT)["pending"]["decision_id"]
+                        error_message = (f"Aligned decision {decision} has an ambiguous debit. Review the ledger and graph "
+                                         f"before resuming with --acknowledge-censored {decision}.")
                     if pipeline_summary["completion"].get("failed_frontier") and stop == "frontier_exhaustion":
                         stop = "candidate_errors"
                     if interrupted() and stop == "time_limit":
@@ -447,21 +482,65 @@ def main(argv=None):
             action.add_argument("--budget", type=int)
             action.add_argument("--batch-size", type=int)
         if command == "run":
-            action.add_argument("--policy", choices=POLICIES, required=True)
+            action.add_argument("--policy", choices=THEORY_POLICIES, required=True)
             action.add_argument("--workspace", type=Path, required=True)
             action.add_argument("--resume", action="store_true")
             action.add_argument("--session-minutes", type=float, default=0)
             action.add_argument("--extend-budget", type=int, help="increase the cumulative online input-token ceiling")
             action.add_argument("--extend-minutes", type=float, help="increase the cumulative online active-runtime allowance")
             action.add_argument("--reset-prompt-cache", action="store_true", help="reset the configured vLLM cache before Adaptive")
+            action.add_argument("--acknowledge-censored", type=int, metavar="DECISION_ID",
+                                help="settle a reviewed ambiguous aligned dispatch without a reward label")
+        if command in ("dry-run", "run"):
+            action.add_argument("--replay-order", choices=("chronological", "shuffled"), default="chronological")
+            action.add_argument("--parameter-norm-bound", type=float, help="explicit scalar bound for theory replay")
     report_parser = actions.add_parser("report")
     report_parser.add_argument("--workspace", type=Path, required=True)
     report_parser.add_argument("--labels", type=Path)
     report_parser.add_argument("--token-checkpoint", action="append", type=int, default=[],
                                help="online comparison checkpoint in consumed input tokens (repeatable)")
+    fixture_parser = actions.add_parser("theory-fixture")
+    fixture_parser.add_argument("--kind", choices=("additive", "overlap", "counterexample", "periodic", "stationary"), required=True)
+    fixture_parser.add_argument("--output", type=Path, required=True)
+    fixture_parser.add_argument("--batches", type=int, default=4)
+    fixture_parser.add_argument("--seed", type=int, default=42)
+    diag_parser = actions.add_parser("theory-diagnostics")
+    diag_parser.add_argument("--dataset", type=Path, required=True)
+    diag_parser.add_argument("--reference", type=Path)
+    diag_parser.add_argument("--run-dir", type=Path)
+    diag_parser.add_argument("--output", type=Path, required=True)
+    diag_parser.add_argument("--exact-oracle", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
     try:
+        if args.command == "theory-fixture":
+            from .benchmark_diagnostics import synthetic_fixture
+            from .benchmark_theory import freeze_manifest
+
+            freeze_manifest(args.output, synthetic_fixture(args.kind, args.batches, args.seed))
+            print(args.output)
+            return 0
+        if args.command == "theory-diagnostics":
+            from .benchmark_diagnostics import diagnose, exact_causal_oracle, singleton_exact_marginals
+            from .benchmark_theory import load_manifest
+
+            archive = load_manifest(args.dataset)
+            run = read_json(args.run_dir / "experiment.json") if args.run_dir else {}
+            if run and (run["mode"] != THEORY or run["dataset_sha256"] != archive["manifest_sha256"]):
+                raise ValueError("the diagnostics run does not match the frozen theory manifest")
+            report = diagnose(archive, read_json(args.reference) if args.reference else None,
+                              reference_tokens=run.get("controller", {}).get("cost_reference_tokens", 1000),
+                              order=run.get("replay_order", "chronological"),
+                              database=args.run_dir / "state.db" if args.run_dir else None,
+                              structural_enabled=run.get("controller", {}).get("structural", True),
+                              allocation_enabled=run.get("controller", {}).get("allocation", True))
+            if args.exact_oracle:
+                report["exact_oracle"] = exact_causal_oracle(archive, shuffled=run.get("replay_order") == "shuffled")
+                if archive.get("generator", {}).get("kind") == "counterexample" and run.get("replay_order") != "shuffled":
+                    report["exact_marginal_singleton_control"] = singleton_exact_marginals(archive)
+            atomic_write_json(args.output, report)
+            print(args.output)
+            return 0
         if args.command == "report":
             if any(value < 0 for value in args.token_checkpoint):
                 raise ValueError("token checkpoints must be nonnegative")
@@ -496,8 +575,14 @@ def main(argv=None):
                     "frontier_exhaustion", "token_budget", "time_limit", "document_budget",
                 } else 1
             return 0 if report["complete"] else 1
+        if args.mode == THEORY:
+            from .benchmark_theory import load_manifest
+
+            archive = load_manifest(args.dataset)
+            print(f"{THEORY}: K={len(archive['arrivals'])}, known charged budget={archive['budget']}")
+            return 0
         configs = configs_for(args)
-        config = configs["legacy"]
+        config = next(iter(configs.values()))
         ontology = load_ontology(config)
         targets = targets_for(config, ontology)
         if not targets:

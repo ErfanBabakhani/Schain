@@ -264,6 +264,25 @@ class OnlineBenchmark:
         }, resolve)
         return outcome["text"], outcome["http_status"], outcome["error"]
 
+    def recorded_provider_body(self, artifact, result):
+        """Look up the selected candidate's provider-supplied body in its own search response."""
+        filename, key = artifact.split("#", 1)
+        if filename != self.cache_path.name:
+            raise ValueError("provider-body reference is outside this online retrieval cache")
+        with closing(sqlite3.connect(self.cache_path, timeout=30)) as db:
+            row = db.execute("SELECT response,response_sha256 FROM outcomes WHERE key=? AND kind='search' AND config_sha256=?",
+                             (key, self.fingerprint)).fetchone()
+        if row is None:
+            raise ValueError("the selected search response is missing from the shared retrieval cache")
+        outcome = json.loads(row[0])
+        if digest(outcome) != row[1]:
+            raise ValueError("online retrieval cache content hash mismatch")
+        for item in outcome["rows"]:
+            saved = restore_result(item)
+            if (saved.provider, saved.query, saved.url) == (result.provider, result.query, result.url):
+                return saved.cached_full_text or saved.text
+        raise ValueError("selected provider body does not belong to its frozen search response")
+
     async def canonical(self, result, resolve_url):
         async def resolve():
             url = await resolve_url()

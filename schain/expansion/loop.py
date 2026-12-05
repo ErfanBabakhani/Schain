@@ -58,7 +58,7 @@ from ..sources.retrieve import fetch_selected_full_text
 from ..sources.ranking import discovery_candidate_is_meaningful
 from ..sources.origin import origin_name_variants
 from .adaptive import LinUCB, build_document_contexts, choose_action, normalize_reward
-from ..llm.provider import InputBudgetLLM, InputTokenBudgetExceeded, load_tokenizer
+from ..llm.provider import InputBudgetLLM, InputTokenBudgetExceeded, RuntimeDeadlineExceeded, load_tokenizer
 from .input_budget import budgeted_llm
 from .frontier import discover_upstream, seed_frontier
 
@@ -521,6 +521,7 @@ def run_expand(
     retrieval_cfg = expansion.get("retrieval") or {}
     selection_cfg = expansion.get("selection") or {}
     adaptive = selection_cfg.get("policy", "legacy") == "adaptive_linucb"
+    aligned_mode = selection_cfg.get("policy") == "aligned_linucb"
     online = benchmark if getattr(benchmark, "online", False) else None
     if online:
         from ..benchmark_online import checkpoint_adaptive
@@ -547,18 +548,30 @@ def run_expand(
     budget_limit = selection_cfg.get("total_input_tokens")
     llm_config = config.get("llm") or {}
     tokenizer_model = str(llm_config.get("tokenizer_model") or llm_config.get("model") or "")
-    if adaptive and llm is None:
+    if (adaptive or aligned_mode) and llm is None:
         raise ValueError("adaptive selection requires a configured LLM")
     budget_tokenizer = None
     if budget_limit is not None and llm is not None:
         budget_tokenizer = (benchmark.tokenizer if benchmark is not None
                             else load_tokenizer(tokenizer_model))
-    if adaptive and budget_limit is None:
+    if (adaptive or aligned_mode) and budget_limit is None:
         raise ValueError("adaptive selection requires expansion.selection.total_input_tokens")
+
+    def check_aligned_request():
+        if should_pause is not None and should_pause():
+            from ..benchmark_online import BenchmarkPaused
+
+            raise BenchmarkPaused("aligned selection pause requested")
+        if max_seconds and elapsed_before + time.monotonic() - started >= max_seconds:
+            raise RuntimeDeadlineExceeded("aligned selection runtime limit reached")
+
     if budget_limit is not None:
+        request_hooks = ({"observer": online.emit, "before_request": online.check_time} if online else {})
+        if aligned_mode and not online:
+            request_hooks["before_request"] = check_aligned_request
         llm = budgeted_llm(config, connection, run_id, llm, budget_tokenizer, tokenizer_model,
-                           strict=benchmark is not None,
-                           **({"observer": online.emit, "before_request": online.check_time} if online else {}))
+                           strict=benchmark is not None or aligned_mode,
+                           **request_hooks)
     if adaptive and not isinstance(llm, InputBudgetLLM):
         raise ValueError("adaptive selection requires tokenizer-based InputBudgetLLM accounting")
     if adaptive:
@@ -571,6 +584,13 @@ def run_expand(
                 adaptive_model.alpha != float(selection_cfg.get("linucb_alpha", 0.5))):
             raise ValueError("adaptive model settings changed; start a fresh EXPAND state")
         state.set_run_value(connection, adaptive_state_key, adaptive_model.to_dict())
+    aligned = None
+    if aligned_mode:
+        from .aligned import AlignedJournal, settings
+        from .aligned_expand import open_arrival, run_arrival
+
+        config["_strict_selection_feedback"] = True
+        aligned = AlignedJournal(connection, settings(selection_cfg), budget_limit)
     log_dir = Path(config.get("storage", {}).get("logs", REPO_ROOT / "logs"))
     manifest = mf.RetrievalManifest(log_dir / f"retrieval_manifest_{run_id}.csv", run_id)
     requeued = state.requeue_stale_processing(connection)
@@ -648,7 +668,8 @@ def run_expand(
             if stop:
                 summary["stop_reason"] = stop
                 break
-            if online and state.run_value(connection, input_budget_key)["spent_estimate"] >= budget_limit:
+            if (online or aligned) and not (aligned and aligned.current) and (
+                    state.run_value(connection, input_budget_key)["spent_estimate"] >= budget_limit):
                 summary["stop_reason"] = "token_budget"
                 break
             allowed = None
@@ -663,6 +684,9 @@ def run_expand(
                 effective_allowed = (
                     allowed if allowed_entity_keys is None else allowed & allowed_entity_keys
                 )
+            if aligned and aligned.current:
+                # The only open arrival owns the next transaction until it closes.
+                effective_allowed = {aligned.current["arrival_id"]}
             row = state.next_frontier_entity(
                 connection, max_tier,
                 max_expandable_entities_by_tier=scheduling_batch_sizes(expansion),
@@ -670,6 +694,8 @@ def run_expand(
                 allowed_entity_keys=effective_allowed,
             )
             if row is None:
+                if aligned and aligned.current:
+                    raise ValueError("the open aligned arrival is missing from the eligible frontier")
                 summary["stop_reason"] = "frontier_empty"
                 break
             entity_name, entity_key, tier = row["entity_name"], row["entity_key"], int(row["tier"])
@@ -677,6 +703,10 @@ def run_expand(
                 online.emit("frontier_claimed", company=entity_name, company_id=entity_key, tier=tier)
             if int(row["attempts"] or 0) == 1:
                 run_new_claims_by_tier[tier] = int(run_new_claims_by_tier.get(tier, 0)) + 1
+            if aligned and entity_key in aligned.data["closed"]:
+                finalize_entity(entity_name, entity_key, tier)
+                state.set_frontier_status(connection, entity_key, state.DONE, stop_reason="aligned_arrival_closed")
+                continue
             target, hard = _entity_document_limits(expansion, tier)
             used = state.document_usage_count(connection, entity_key)
             zero_gain = int(row["zero_gain_streak"])
@@ -684,7 +714,7 @@ def run_expand(
             logger.info("entity=%s type=%s tier=%s used=%s target=%s max=%s global=%s/%s",
                         entity_name, row["entity_type"], tier, used, target, hard,
                         state.document_usage_count(connection), max_documents or "unlimited")
-            if hard and used >= hard:
+            if not aligned and hard and used >= hard:
                 retryable = entity_key in state.incomplete_usage_entities(connection, max_attempts)
                 if not retryable:
                     finalize_entity(entity_name, entity_key, tier)
@@ -692,7 +722,7 @@ def run_expand(
                     continue
             try:
                 stages = _escalation_stages_for(connection, entity_key)
-                results = (
+                results = [] if aligned and aligned.current else (
                     retrieval_checkpoint.load(entity_key, tier, stages=stages)
                     if retrieval_checkpoint is not None else None
                 )
@@ -710,6 +740,11 @@ def run_expand(
                         retrieval_checkpoint.save(entity_key, tier, results, stages=stages)
             except Exception as error:
                 checkpoint_time()
+                if aligned and (reason := getattr(error, "stop_reason", None)) in ("runtime_deadline", "pause_requested"):
+                    reason = "runtime_budget" if reason == "runtime_deadline" else reason
+                    summary["stop_reason"] = reason
+                    state.set_frontier_status(connection, entity_key, state.PENDING, stop_reason=reason)
+                    break
                 if benchmark is not None and getattr(error, "stop_reason", None) != "token_budget":
                     raise
                 if getattr(error, "stop_reason", None) == "token_budget":
@@ -722,6 +757,25 @@ def run_expand(
                                           str(error), stop_reason="retrieval_failed")
                 continue
             checkpoint_time()
+            if aligned:
+                if not aligned.current:
+                    aligned.sync_nonselection(state.run_value(connection, input_budget_key)["spent_estimate"])
+                    open_arrival(aligned, config, ontology, entity_key, tier, entity_name, results)
+                stop, totals = run_arrival(aligned, config, llm, ontology, manifest, benchmark, input_budget_key,
+                                           time_reason=time_reason, driver=driver,
+                                           checkpoint_sink=document_checkpoint_sink, progress_sink=progress_sink)
+                for metric, count in totals.items():
+                    summary[metric] += count
+                if totals["documents_processed"]:
+                    summary["documents_by_origin"][entity_name] = totals["documents_processed"]
+                finalize_entity(entity_name, entity_key, tier)
+                state.set_frontier_status(connection, entity_key, state.PENDING if stop else state.DONE,
+                                          stop_reason=stop or "aligned_arrival_closed")
+                if stop:
+                    summary["stop_reason"] = stop
+                    break
+                summary["entities_expanded"] += 1
+                continue
             if adaptive:
                 budget = state.run_value(connection, input_budget_key)
                 state.set_run_value(
@@ -1605,6 +1659,12 @@ def run_expand(
             )
         checkpoint_time()
         manifest.flush()
+    if aligned:
+        if aligned.pending is None:
+            aligned.sync_nonselection(state.run_value(connection, input_budget_key)["spent_estimate"])
+        summary["aligned_selection"] = {key: aligned.data[key] for key in (
+            "version", "spec", "budget", "charged", "nonselection", "reward", "decisions", "outcomes", "width",
+        )}
     summary["frontier"] = state.frontier_counts(connection)
     summary["frontier_by_tier"] = state.frontier_tier_counts(connection)
     summary["discovered_suppliers_by_tier"] = {

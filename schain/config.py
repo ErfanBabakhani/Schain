@@ -309,8 +309,8 @@ def validate_expansion_config(config: dict[str, Any]) -> None:
         if any(int(v) < 0 for v in (retrieval.get(key) or {}).values()):
             raise ValueError(f"expansion.retrieval.{key} values must be nonnegative")
     selection = expansion.get("selection") or {}
-    if selection.get("policy", "legacy") not in {"legacy", "adaptive_linucb"}:
-        raise ValueError("expansion.selection.policy must be legacy or adaptive_linucb")
+    if selection.get("policy", "legacy") not in {"legacy", "adaptive_linucb", "aligned_linucb"}:
+        raise ValueError("expansion.selection.policy must be legacy, adaptive_linucb or aligned_linucb")
     if selection.get("candidate_pool_policy") not in (None, "title_snippet"):
         raise ValueError("expansion.selection.candidate_pool_policy must be title_snippet when set")
     allowed_actions = selection.get("allowed_actions")
@@ -325,6 +325,12 @@ def validate_expansion_config(config: dict[str, Any]) -> None:
     if (selection.get("total_input_tokens") is not None and
             int(selection["total_input_tokens"]) <= 0):
         raise ValueError("expansion.selection.total_input_tokens must be positive")
+    if selection.get("policy") == "aligned_linucb":
+        from .expansion.aligned import settings
+
+        if int(selection.get("total_input_tokens") or 0) <= 0:
+            raise ValueError("aligned_linucb requires a positive total_input_tokens allowance")
+        settings(selection)
     if selection.get("policy") == "adaptive_linucb":
         if int(retrieval.get("max_candidates_per_entity", 0) or 0) <= 0:
             raise ValueError("adaptive_linucb requires a positive max_candidates_per_entity")

@@ -23,7 +23,11 @@ from .sources.retrieve import fetch_selected_full_text, retrieve_for_entity
 POLICIES = ("legacy", "adaptive_linucb")
 FROZEN_MODES = ("selection-only", "full-pipeline")
 ONLINE = "online-full-pipeline"
-MODES = (*FROZEN_MODES, ONLINE)
+THEORY = "theory-replay"
+ALIGNED = "aligned_linucb"
+ONLINE_POLICIES = (*POLICIES, ALIGNED)
+THEORY_POLICIES = (*ONLINE_POLICIES, "sequential_aligned_linucb")
+MODES = (*FROZEN_MODES, ONLINE, THEORY)
 PRIMARY = tuple(_ESCALATION_LADDER[0][1])
 RESULT_FIELDS = {field.name for field in fields(SearchResult)}
 
