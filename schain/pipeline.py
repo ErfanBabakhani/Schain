@@ -19,6 +19,7 @@ import json
 import logging
 import shutil
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -34,7 +35,8 @@ from .config import neo4j_settings, storage_dir, storage_path
 from .documents import append_raw_jsonl, upsert_normalized_parquet
 from .kg.extract import extract_graph
 from .kg.facts import (
-    candidate_fact_id_for_audit, extraction_relationship_id, facts_for_document, graph_to_facts,
+    candidate_fact_id_for_audit, document_provenance, is_expansion_relevant_fact,
+    extraction_relationship_id, facts_for_document, graph_to_facts,
     upsert_facts_parquet,
 )
 from .kg.integrity import enforce_referential_integrity
@@ -756,10 +758,13 @@ def process_document(
             # Deterministic supplier-list path (complements Prompt 1; still validated).
             try:
                 from .kg.list_extract import extract_supplier_list_facts
+                from .sources.origin import origin_name_variants
                 origin_aliases = []
                 alias_map = (ontology.get("aliases") or {}).get("Company") or {}
                 if origin_name:
-                    origin_aliases = [origin_name, *alias_map.keys()]
+                    # Only this company's own aliases: another company's name in a
+                    # heading must not be recorded as the origin.
+                    origin_aliases = origin_name_variants(origin_name, alias_map)
                 list_rows = extract_supplier_list_facts(
                     document.get("text") or "",
                     doc_id=doc_id,
@@ -769,6 +774,16 @@ def process_document(
                     source_url=document.get("source_url") or document.get("canonical_source_url"),
                 )
                 for list_row in list_rows:
+                    list_row.update(
+                        document_provenance(document),
+                        extracted_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        expansion_relevant=is_expansion_relevant_fact(
+                            relation=list_row["relation"],
+                            object_id=list_row["object_id"],
+                            subject_type=list_row["subject_type"],
+                            origin_entity=origin_entity,
+                        ),
+                    )
                     candidate_id = candidate_fact_id_for_audit(
                         str(list_row.get("doc_id") or ""),
                         str(list_row.get("subject_id") or ""),

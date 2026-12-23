@@ -137,9 +137,11 @@ def plan_upstream_queries(
     if cache_path.exists():
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
-            cached["source"] = "cache"
-            return cached
-        except (ValueError, OSError):
+            # Heuristic plans written by older versions must not stand in for Prompt 7.
+            if cached.get("source") == "llm":
+                cached["source"] = "cache"
+                return cached
+        except (ValueError, OSError, AttributeError):
             pass
 
     categories = _heuristic_categories(entity_name)[:max_categories]
@@ -203,8 +205,11 @@ def plan_upstream_queries(
         q for q in plan["queries"]
         if " ".join(q.split()).casefold() not in used_norm
     ][:max_queries]
-    try:
-        cache_path.write_text(json.dumps(plan, indent=2), encoding="utf-8")
-    except OSError:
-        pass
+    # The heuristic plan is deterministic and free to rebuild. Caching it would answer
+    # the later llm_planned stage and keep the model from ever being asked.
+    if plan["source"] == "llm":
+        try:
+            cache_path.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+        except OSError:
+            pass
     return plan

@@ -102,6 +102,21 @@ def is_expansion_relevant_fact(
     return object_id == origin_entity
 
 
+def document_provenance(document: dict[str, Any]) -> dict[str, Any]:
+    """Source columns every fact inherits from its document, whatever extracted it."""
+    return {
+        "source_url": document.get("source_url"),
+        "retrieval_url": document.get("retrieval_url") or document.get("source_url"),
+        **{
+            key: document.get(key) for key in (
+                "canonical_source_url", "source_domain", "source_known", "source_class",
+                "source_base_score", "source_effective_score", "content_source",
+                "source_group_id", "provider", "query", "origin_entity", "tier",
+            )
+        },
+    }
+
+
 def graph_to_facts(
     graph: Neo4jGraph,
     document: dict[str, Any],
@@ -160,7 +175,6 @@ def graph_to_facts(
                 ),
                 "doc_id": document["doc_id"],
                 "chunk_index": chunk_index,
-                "source_url": document.get("source_url"),
                 "subject_id": subject["canonical_id"],
                 "subject_type": subject["label"],
                 "subject_name": subject["canonical_name"],
@@ -176,19 +190,7 @@ def graph_to_facts(
                 "validation_status": None,
                 "ontology_valid": None,
                 "evidence_validated": None,
-                "retrieval_url": document.get("retrieval_url") or document.get("source_url"),
-                "canonical_source_url": document.get("canonical_source_url"),
-                "source_domain": document.get("source_domain"),
-                "source_known": document.get("source_known"),
-                "source_class": document.get("source_class"),
-                "source_base_score": document.get("source_base_score"),
-                "source_effective_score": document.get("source_effective_score"),
-                "content_source": document.get("content_source"),
-                "source_group_id": document.get("source_group_id"),
-                "provider": document.get("provider"),
-                "query": document.get("query"),
-                "origin_entity": origin,
-                "tier": document.get("tier"),
+                **document_provenance(document),
                 "expansion_relevant": expansion_relevant,
                 "direction_explicit": None,
                 "original_evidence": evidence,

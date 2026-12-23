@@ -23,7 +23,7 @@ from ..config import storage_path
 from ..checkpoint import atomic_write_parquet
 from ..names import canonical_id, normalization_key
 from .entity_types import company_type_hint
-from .facts import FACT_COLUMNS, fact_id
+from .facts import FACT_COLUMNS, fact_id, is_expansion_relevant_fact
 from .relation_evidence import (
     check_supplies_to_direction,
     lexical_relation_gate,
@@ -973,26 +973,54 @@ def validate_facts_frame(
                     if verdict.get("status") == "resolved" and verdict.get("supported"):
                         supplier = normalization_key(str(verdict.get("supplier") or ""))
                         customer = normalization_key(str(verdict.get("customer") or ""))
-                        subj = normalization_key(str(row.get("subject_name") or ""))
-                        objn = normalization_key(str(row.get("object_name") or ""))
+                        # The judge reads the quote, so it may answer with the name used
+                        # there instead of the canonical one. Shared names prove nothing.
+                        subj, objn = (
+                            {
+                                normalization_key(str(row.get(f"{side}_{form}") or ""))
+                                for form in ("name", "mention")
+                            } - {""}
+                            for side in ("subject", "object")
+                        )
+                        subj, objn = subj - objn, objn - subj
                         # Accept only when adjudicated roles match the proposed edge.
-                        if supplier and customer and supplier == subj and customer == objn:
+                        if supplier in subj and customer in objn:
                             direction_ok = True
                             direction_reason = "llm_direction_resolved"
                             row["direction_explicit"] = True
-                        elif supplier and customer and supplier == objn and customer == subj:
-                            # Flip subject/object to match adjudicated direction.
-                            for a, b in (
-                                ("subject_name", "object_name"),
-                                ("subject_id", "object_id"),
-                                ("subject_type", "object_type"),
-                                ("subject_mention", "object_mention"),
+                        elif supplier in objn and customer in subj:
+                            # The swapped edge is a new candidate: Mine -> Company is
+                            # allowed, but Company -> Mine is not.
+                            if ontology_enabled and not is_ontology_valid(
+                                str(row.get("object_type")), "suppliesTo",
+                                str(row.get("subject_type")), ontology,
                             ):
-                                row[a], row[b] = row[b], row[a]
-                            direction_ok = True
-                            direction_reason = "llm_direction_flipped"
-                            row["direction_explicit"] = True
-                            row["validation_status"] = "repaired"
+                                direction_reason = "flipped_direction_ontology_invalid"
+                            else:
+                                # Flip subject/object to match adjudicated direction.
+                                for a, b in (
+                                    ("subject_name", "object_name"),
+                                    ("subject_id", "object_id"),
+                                    ("subject_type", "object_type"),
+                                    ("subject_mention", "object_mention"),
+                                ):
+                                    row[a], row[b] = row[b], row[a]
+                                direction_ok = True
+                                direction_reason = "llm_direction_flipped"
+                                row["direction_explicit"] = True
+                                row["validation_status"] = "repaired"
+                                row["fact_id"] = fact_id(
+                                    str(row.get("doc_id") or ""),
+                                    str(row.get("subject_id") or ""), "suppliesTo",
+                                    str(row.get("object_id") or ""),
+                                    str(row.get("evidence") or ""), row.get("chunk_index"),
+                                )
+                                row["expansion_relevant"] = is_expansion_relevant_fact(
+                                    relation="suppliesTo",
+                                    object_id=str(row.get("object_id") or ""),
+                                    subject_type=str(row.get("subject_type") or ""),
+                                    origin_entity=row.get("origin_entity"),
+                                )
                     elif verdict.get("status") == "unsupported":
                         direction_reason = "ambiguous_supply_direction"
             trace_check(

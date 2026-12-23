@@ -10,6 +10,7 @@ import re
 from typing import Any, Optional
 
 from ..names import canonical_id, normalization_key
+from .facts import fact_id
 from .validate import is_generic_company_phrase
 
 _LIST_HEADINGS = (
@@ -31,16 +32,22 @@ _BULLET = re.compile(
     re.MULTILINE,
 )
 
+# "Key suppliers of CATL": the heading itself says whose suppliers are listed.
+_NAMED_CUSTOMER = re.compile(r"\bsuppliers?\s+(?:of|to|for)\s+\w", re.I)
+
+
+def _names_entity(text: str, name: str) -> bool:
+    """Whole-name match, so a short name does not match inside a longer word."""
+    key = normalization_key(name)
+    return bool(key) and re.search(
+        rf"(?<!\w){re.escape(key)}(?!\w)", normalization_key(text)
+    ) is not None
+
 
 def _heading_customer(block: str, origin_name: str, aliases: Optional[list[str]] = None) -> Optional[str]:
-    """Return the customer name if the heading names the origin (or alias)."""
-    names = [origin_name, *(aliases or [])]
-    lowered = block.casefold()
-    for name in names:
-        key = normalization_key(name)
-        if key and key in normalization_key(block):
-            return name
-        if name and name.casefold() in lowered:
+    """Return the origin name or alias used in the heading, if there is one."""
+    for name in [origin_name, *(aliases or [])]:
+        if name and _names_entity(block, name):
             return name
     # Heading like "Key suppliers:" without customer — caller must supply origin
     # only when the surrounding document already grounds that customer.
@@ -60,6 +67,9 @@ def extract_supplier_list_facts(
 
     Customer must be grounded: either the list heading names the origin, or a
     nearby heading does. Never invent the customer.
+
+    ``aliases`` must be other names of the origin only. The customer is always the
+    origin, so its name and canonical id cannot describe two different companies.
     """
     if not text or not origin_name:
         return []
@@ -91,14 +101,15 @@ def extract_supplier_list_facts(
             window_lines.append(nxt)
             j += 1
         window = "\n".join(window_lines)
-        customer = _heading_customer(heading_match, origin_name, aliases)
-        if customer is None:
-            # Require origin mention in the local window before attributing the list.
-            blob = normalization_key(window)
-            if not any(normalization_key(n) in blob for n in [origin_name, *(aliases or [])] if n):
+        customer = origin_name
+        customer_mention = _heading_customer(heading_match, origin_name, aliases)
+        if customer_mention is None:
+            # Require origin mention in the local window before attributing the list,
+            # unless the heading already names some other customer.
+            customer_mention = _heading_customer(window, origin_name, aliases)
+            if customer_mention is None or _NAMED_CUSTOMER.search(heading_match):
                 i = j
                 continue
-            customer = origin_name
         customer_id = origin_id or canonical_id("Company", customer)
         for match in _BULLET.finditer(window):
             raw = match.group(1).strip()
@@ -114,10 +125,16 @@ def extract_supplier_list_facts(
             evidence = f"{heading_match.strip()} {raw}".strip()
             if evidence not in text and raw not in text:
                 continue
+            evidence = evidence if evidence in text else raw
+            supplier_id = canonical_id("Company", supplier)
             facts.append({
+                "fact_id": fact_id(
+                    doc_id, supplier_id, "suppliesTo", customer_id,
+                    evidence=evidence, chunk_index=-1,
+                ),
                 "doc_id": doc_id,
                 "chunk_index": -1,
-                "subject_id": canonical_id("Company", supplier),
+                "subject_id": supplier_id,
                 "subject_name": supplier,
                 "subject_type": "Company",
                 "subject_mention": supplier,
@@ -125,8 +142,8 @@ def extract_supplier_list_facts(
                 "object_id": customer_id,
                 "object_name": customer,
                 "object_type": "Company",
-                "object_mention": customer,
-                "evidence": evidence if evidence in text else raw,
+                "object_mention": customer_mention,
+                "evidence": evidence,
                 "source_url": source_url,
                 "extraction_path": "structured_supplier_list",
             })

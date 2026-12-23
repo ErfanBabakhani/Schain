@@ -84,6 +84,13 @@ def _cache_path(config: dict[str, Any], kind: str, key: str) -> Path:
     return root / f"{key}.json"
 
 
+def _parse_object(raw: str) -> dict[str, Any]:
+    payload = json.loads(repair_json(raw))
+    if not isinstance(payload, dict):
+        raise ValueError("judge did not return a JSON object")
+    return payload
+
+
 def _hash_key(*parts: str) -> str:
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:24]
 
@@ -113,11 +120,12 @@ def adjudicate_supply_direction(
         subject=subject, object=obj, evidence=evidence or "", context=(context or "")[:1200],
     )
     previous = getattr(llm, "stage", None)
+    judged = False
     try:
         if hasattr(llm, "stage"):
             llm.stage = "direction_judge"
-        raw = llm.invoke(prompt).content
-        payload = json.loads(repair_json(raw))
+        payload = _parse_object(llm.invoke(prompt).content)
+        judged = True
     except Exception as error:  # noqa: BLE001
         logger.warning("direction adjudication failed: %s", error)
         payload = {
@@ -137,10 +145,12 @@ def adjudicate_supply_direction(
         "status": status,
         "reason": str(payload.get("reason") or "")[:300],
     }
-    try:
-        path.write_text(json.dumps(result, indent=2), encoding="utf-8")
-    except OSError:
-        pass
+    # A failed call rejects this candidate now but is not a judgment to remember.
+    if judged:
+        try:
+            path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+        except OSError:
+            pass
     return result
 
 
@@ -159,7 +169,7 @@ def second_pass_evidence(
     if not retrieval.get("evidence_second_pass", True) or llm is None:
         return "AMBIGUOUS"
     key = _hash_key(
-        "evidence2",
+        "evidence3",
         str(row.get("subject_id") or ""),
         str(row.get("relation") or ""),
         str(row.get("object_id") or ""),
@@ -181,6 +191,7 @@ def second_pass_evidence(
     )
     previous = getattr(llm, "stage", None)
     decision = "AMBIGUOUS"
+    judged = False
     payload: dict[str, Any] = {
         "supported": False,
         "decision": "AMBIGUOUS",
@@ -191,8 +202,8 @@ def second_pass_evidence(
     try:
         if hasattr(llm, "stage"):
             llm.stage = "evidence_judge"
-        raw = llm.invoke(prompt).content
-        parsed = json.loads(repair_json(raw))
+        parsed = _parse_object(llm.invoke(prompt).content)
+        judged = True
         decision = str(parsed.get("decision") or "AMBIGUOUS").upper()
         if decision not in ("YES", "NO", "AMBIGUOUS"):
             decision = "AMBIGUOUS"
@@ -202,6 +213,13 @@ def second_pass_evidence(
         direction = parsed.get("correct_direction", None)
         if direction not in (True, False, None):
             direction = None
+        # A YES that denies the same relation or direction elsewhere is not a YES.
+        if decision == "YES" and (
+            parsed.get("supported") is False
+            or direction is False
+            or parsed.get("correct_relation") not in (None, row.get("relation"))
+        ):
+            decision = "AMBIGUOUS"
         payload = {
             "supported": bool(parsed.get("supported")) if decision == "YES" else False,
             "decision": decision,
@@ -216,8 +234,9 @@ def second_pass_evidence(
     finally:
         if hasattr(llm, "stage") and previous is not None:
             llm.stage = previous
-    try:
-        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    except OSError:
-        pass
+    if judged:
+        try:
+            path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        except OSError:
+            pass
     return decision
