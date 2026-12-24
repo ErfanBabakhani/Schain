@@ -62,12 +62,14 @@ def largest_changes(
                 "week": week, by: name, "tons": now, "tons_before": before,
                 "difference": now - before, "change": _change(now, before),
                 "same_week_in_earlier_years": sum(usual) / len(usual) if usual else None,
-                "news": [event["title"] for event in events_of_week(events, week, last)
-                         if name in event["affected"]],
+                "news": list(dict.fromkeys(
+                    event["title"] for event in events_of_week(events, week, last)
+                    if name in event["affected"])),
                 # Not known in that week's graph; USDA often explains a change afterwards.
-                "news_a_week_later": [
+                "news_a_week_later": list(dict.fromkeys(
                     event["title"] for event in events if name in event["affected"]
-                    and 0 < (date.fromisoformat(event["published"]) - date.fromisoformat(week)).days <= 7]})
+                    and 0 < (date.fromisoformat(event["published"])
+                             - date.fromisoformat(week)).days <= 7))})
     return sorted(rows, key=lambda row: (-abs(row["difference"]), row["week"], row[by]))[:top]
 
 

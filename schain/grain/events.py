@@ -1,6 +1,7 @@
 """Events in USDA's weekly grain transportation news, read by the model and checked by code."""
 from __future__ import annotations
 
+import calendar
 import hashlib
 import json
 import logging
@@ -8,6 +9,8 @@ import re
 from datetime import date
 from pathlib import Path
 from typing import Any, Iterable, Optional
+
+import pandas as pd
 
 from ..checkpoint import atomic_write_json
 from ..kg.temporal import contains_name, parse_event_date
@@ -62,20 +65,21 @@ Text:
 {text}
 """
 
-# How the news names the places of the tables (own list). A link to a place that the
-# item never mentions is dropped. "Gulf" and "PNW" stand for several regions.
+# How the news names the places of the tables. Which port belongs to which region follows
+# the FGIS export region definitions; the choice of words is our own. A link to a place
+# that the item never mentions is dropped.
 MENTIONS = {
-    "MISSISSIPPI R.": ("Mississippi", "New Orleans", "NOLA", "Louisiana", "Gulf"),
+    "MISSISSIPPI R.": ("Mississippi", "New Orleans", "NOLA", "Louisiana"),
     "COLUMBIA R.": ("Columbia", "Pacific Northwest", "PNW", "Portland", "Kalama", "Vancouver"),
     "PUGET SOUND": ("Puget", "Pacific Northwest", "PNW", "Seattle", "Tacoma"),
-    "N. TEXAS": ("Texas", "Houston", "Galveston", "Beaumont", "Gulf"),
-    "S. TEXAS": ("Texas", "Corpus Christi", "Brownsville", "Gulf"),
-    "EAST GULF": ("Gulf", "Mobile", "Pascagoula"),
-    "S. ATLANTIC": ("Atlantic", "Norfolk", "Savannah", "Charleston", "Virginia"),
-    "N. ATLANTIC": ("Atlantic", "Baltimore", "Philadelphia", "New York"),
+    "N. TEXAS": ("North Texas", "Texas Gulf", "Houston", "Beaumont", "Port Arthur", "Lake Charles"),
+    "S. TEXAS": ("South Texas", "Texas Gulf", "Galveston", "Freeport", "Corpus Christi", "Brownsville"),
+    "EAST GULF": ("East Gulf", "Mobile", "Pascagoula"),
+    "S. ATLANTIC": ("Atlantic", "Baltimore", "Norfolk", "Savannah", "Charleston", "Virginia"),
+    "N. ATLANTIC": ("Atlantic", "Philadelphia", "New York"),
     "DULUTH-SUP": ("Duluth", "Superior", "Great Lakes"),
     "TOLEDO": ("Toledo", "Great Lakes"),
-    "CHICAGO": ("Chicago", "Great Lakes"),
+    "CHICAGO": ("Chicago", "Milwaukee", "Great Lakes"),
     "INTERIOR": ("interior", "container"),
     "SOYBEANS": ("soybean", "soybeans"), "FLAXSEED": ("flax", "flaxseed"),
     "KOREA REP": ("South Korea", "Korea"), "UN KINGDOM": ("United Kingdom", "UK", "Britain"),
@@ -83,6 +87,16 @@ MENTIONS = {
     "DOMINICN REP": ("Dominican Republic",), "BURMA": ("Burma", "Myanmar"),
     "CHINA": ("China", "Chinese"), "JAPAN": ("Japan", "Japanese"), "MEXICO": ("Mexico", "Mexican"),
 }
+# A port or coast that the model names instead of the region it belongs to. States are
+# left out: a road project in Louisiana says nothing about its export elevators.
+PORTS = ("New Orleans", "Pacific Northwest", "PNW", "Portland", "Kalama", "Seattle", "Tacoma",
+         "Texas Gulf", "Houston", "Beaumont", "Port Arthur", "Lake Charles", "Galveston",
+         "Freeport", "Corpus Christi", "Brownsville", "Pascagoula", "Baltimore", "Norfolk",
+         "Savannah", "Philadelphia", "Duluth", "Milwaukee")
+_DATE = re.compile(
+    r"(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2}(?:, )?)?"
+    r"(?:(?:19|20)\d\d)?", re.I)
+_YEAR = re.compile(r"\b(?:19|20)\d\d\b")
 # Names that contain a country without meaning it.
 _NOT_COUNTRIES = re.compile(r"\b(?:panama canal|gulf of mexico|new mexico)\b", re.I)
 
@@ -90,6 +104,12 @@ _NOT_COUNTRIES = re.compile(r"\b(?:panama canal|gulf of mexico|new mexico)\b", r
 def _words(text: Any) -> str:
     text = str(text or "").replace("\u2019", "'").replace("\u2018", "'")
     return " ".join(text.replace("\u201c", '"').replace("\u201d", '"').split())
+
+
+def _regions(name: str) -> set[str]:
+    """Regions of the port that ``name`` stands for, e.g. "Port of Houston, TX"."""
+    return {region for port in PORTS if contains_name(name.casefold(), port.casefold())
+            for region, words in MENTIONS.items() if port in words}
 
 
 def _day(value: Any) -> str:
@@ -117,28 +137,55 @@ def check(
             rejected.append({"title": item["title"], "reason": reason, "answer": raw})
             continue
         named = [str(name).strip().upper() for name in raw.get("affected") or [] if name]
-        affected = sorted({name for name in named if name in places and any(
+        others = [str(name) for name in raw.get("other_affected") or []
+                  if _words(name).casefold() in text.casefold()]
+        regions = {name: _regions(name) & places for name in (*named, *others)}
+        affected = sorted({name for name in {*named, *set().union(*regions.values())}
+                           if name in places and any(
             contains_name(mentioned, word.casefold()) for word in MENTIONS.get(name, (name,)))})
-        start, end = (_period(raw.get(key), text, written) for key in ("start_date", "end_date"))
         timing = raw.get("timing") if raw.get("timing") in ("in_effect", "announced") else None
+        start, end = _dates(raw, text, written, timing)
         if start and start[0] > published:
             timing = "announced"        # it cannot be in effect before it starts
         accepted.append({
             "id": f"{published}-{hashlib.sha256(item['title'].encode()).hexdigest()[:6]}-{number + 1}",
             "title": item["title"], "published": published.isoformat(),
             "event_type": raw["event_type"], "affected": affected,
-            "links_dropped": sorted(set(named) - set(affected)),
-            "other_affected": [str(name) for name in raw.get("other_affected") or []
-                               if _words(name).casefold() in text.casefold()],
+            "links_dropped": sorted(name for name in set(named) - set(affected) if not regions[name]),
+            "other_affected": others,
             "direction": raw.get("direction") if raw.get("direction") in DIRECTIONS else "not_stated",
             "timing": timing,
             "start": start[0].isoformat() if start else None,
             "end": end[1].isoformat() if end else None,
             "numbers": [str(value) for value in raw.get("numbers") or []
-                        if _words(value).casefold() in evidence.casefold()],
+                        if _words(value).casefold() in evidence.casefold()
+                        and not _DATE.fullmatch(_words(value))],
             "evidence": evidence,
         })
     return accepted, rejected
+
+
+def _dates(
+    raw: dict[str, Any], text: str, written: date, timing: Optional[str],
+) -> tuple[Optional[tuple[date, date]], Optional[tuple[date, date]]]:
+    """Start and end of an event. The nearest year is wrong for a long one: "in effect since
+    March" written in November is not next March, and "from January through August" does not
+    end before it starts. Own rule; an end that still precedes its start is left out."""
+    start, end = (_period(raw.get(key), text, written) for key in ("start_date", "end_date"))
+    if (start and timing == "in_effect" and not _YEAR.search(str(raw.get("start_date")))
+            and (start[0] - written).days > 60):
+        start = _move(start, -1)
+    if start and end and end[1] < start[0]:
+        end = None if _YEAR.search(str(raw.get("end_date"))) else _move(end, 1)
+        end = end if end and end[1] >= start[0] else None
+    return start, end
+
+
+def _move(period: tuple[date, date], years: int) -> tuple[date, date]:
+    first, last = (pd.Timestamp(day) + pd.DateOffset(years=years) for day in period)
+    if period[1].day == calendar.monthrange(period[1].year, period[1].month)[1]:
+        last += pd.offsets.MonthEnd(0)      # the end of February stays the end of February
+    return first.date(), last.date()
 
 
 def _period(value: Any, text: str, written: date) -> Optional[tuple[date, date]]:
@@ -146,7 +193,7 @@ def _period(value: Any, text: str, written: date) -> Optional[tuple[date, date]]
     value = _words(value)
     if not value or value.casefold() not in text.casefold():
         return None
-    if re.search(r"\b(?:19|20)\d\d\b", value):
+    if _YEAR.search(value):
         return parse_event_date(value, written)
     options = [parse_event_date(f"{value} {year}", written)
                for year in (written.year - 1, written.year, written.year + 1)]
@@ -191,8 +238,10 @@ def events_of_week(
     events: Iterable[dict[str, Any]], week: str, previous: Optional[str],
 ) -> list[dict[str, Any]]:
     """What was known in the graph of ``week``: news published since the last graph, and
-    older news whose stated end has not passed. Later news never enters."""
+    older news that is still in effect: it has started and its stated end has not passed.
+    Later news never enters."""
     return [
         event for event in events
         if event["published"] <= week and (
-            previous is None or event["published"] > previous or (event["end"] or "") >= week)]
+            previous is None or event["published"] > previous
+            or (event.get("start") or "") <= week <= (event["end"] or ""))]

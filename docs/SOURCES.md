@@ -35,6 +35,7 @@ Own rules:
 |---|---|---|
 | Weekly exports by region, grain, country and carrier | USDA Federal Grain Inspection Service, [Grain Inspections](https://agtransport.usda.gov/Exports/Grain-Inspections/sruw-w49i/about_data) | summed per week; `INTERIOR` is cargo inspected inland and never fails as one place |
 | News | USDA Agricultural Marketing Service, [Grain Transportation Report](https://www.ams.usda.gov/services/transportation-analysis/gtr) items, dataset `yqrm-f7hp` | read by the model, checked by code |
+| Which port belongs to which export region | USDA FGIS, [Export report region definitions](https://fgisonline.ams.usda.gov/F_DEC/exportRegionDefinitionTables0801.pdf) | used to link a named port to its region; the word list and the date rules for months without a year are our own |
 
 Own rules: the list of names under which the news mentions a region (`MENTIONS`); news enters
 the graph of its publication week and stays until the end date it states; a start date after

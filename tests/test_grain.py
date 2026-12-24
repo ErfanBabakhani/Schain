@@ -94,12 +94,50 @@ def test_a_start_after_publication_is_only_announced():
     assert events.check(answer(start_date="May 2030"), ITEM, PLACES)[0][0]["start"] is None
 
 
+@pytest.mark.parametrize("named, text, regions", [
+    ({"affected": ["PNW"]}, "Pacific Northwest (PNW) terminals", ["COLUMBIA R.", "PUGET SOUND"]),
+    ({"affected": ["EAST GULF"], "other_affected": ["Port of Houston"]},
+     "the Port of Houston, TX, in the U.S. Gulf region", ["N. TEXAS"]),
+    ({"affected": ["S. TEXAS"]}, "In Freeport on the Texas Gulf", ["S. TEXAS"]),
+    ({"affected": ["N. TEXAS"]}, "an elevator in Dalhart, TX, in north-west Texas", []),
+    ({"affected": [], "other_affected": ["Louisiana"]}, "truck parking in Louisiana", [])])
+def test_a_port_counts_for_its_official_region(named, text, regions):
+    item = {**ITEM, "title": "News", "description": f"{SENTENCE.replace('New Orleans', 'the city')} {text}."}
+    reply = answer(**{"affected": [], "other_affected": [], **named,
+                      "evidence": "On November 18, the Coast Guard restricted vessel traffic"})
+    (event,), _ = events.check(reply, item, set(events.MENTIONS))
+    assert event["affected"] == regions
+
+
+@pytest.mark.parametrize("start, end, timing, expected", [
+    ("January", "August", "announced", ("2027-01-01", "2027-08-31")),
+    ("March", "February", "in_effect", ("2026-03-01", "2027-02-28")),
+    ("December 1", "", "in_effect", ("2026-12-01", None)),
+    ("November 18", "August 2026", "in_effect", ("2026-11-18", None))])
+def test_an_event_never_ends_before_it_starts(start, end, timing, expected):
+    item = {**ITEM, "description": f"{ITEM['description']} It ran from {start} to {end}."}
+    (event,), _ = events.check(answer(start_date=start, end_date=end, timing=timing), item, PLACES)
+    assert (event["start"], event["end"]) == expected
+
+
+def test_a_date_is_not_a_figure():
+    sentence = "Since September 7, 2026, about 30 vessels a day wait near New Orleans, up 5 percent from 2025."
+    (event,), _ = events.check(
+        answer(evidence=sentence, numbers=["September 7", "2025", "30 vessels", "5 percent"]),
+        {**ITEM, "description": sentence}, PLACES)
+    assert event["numbers"] == ["30 vessels", "5 percent"]
+
+
 def test_a_graph_never_knows_later_news():
     news = [{"title": day, "published": day, "end": end} for day, end in (
         ("2026-11-05", None), ("2026-11-05", "2026-12-01"), ("2026-11-19", None), ("2026-11-26", None))]
     known = events.events_of_week(news, "2026-11-19", "2026-11-12")
     assert [(event["published"], event["end"]) for event in known] == [
         ("2026-11-05", "2026-12-01"), ("2026-11-19", None)]
+    planned = {"title": "rates", "published": "2026-11-05", "start": "2027-01-01", "end": "2027-08-31"}
+    assert [bool(events.events_of_week([planned], week, last)) for week, last in (
+        ("2026-11-05", None), ("2026-11-12", "2026-11-05"), ("2027-01-07", "2026-12-31"))] == [
+        True, False, True]
 
 
 class Reader:
