@@ -1,0 +1,3524 @@
+{
+ "status": "provisional",
+ "note": "Labelled from the texts alone, before any output on them was seen. Not yet checked by a person.",
+ "entities": {
+  "rivian": {
+   "name": "Rivian",
+   "aliases": [
+    "RIVN"
+   ]
+  },
+  "bosch": {
+   "name": "Bosch",
+   "aliases": []
+  },
+  "redwood": {
+   "name": "Redwood Materials",
+   "aliases": [
+    "Redwood"
+   ]
+  },
+  "panasonic": {
+   "name": "Panasonic",
+   "aliases": []
+  },
+  "tesla": {
+   "name": "Tesla",
+   "aliases": [
+    "Tesla Inc",
+    "Tesla Inc."
+   ]
+  },
+  "lf": {
+   "name": "L&F",
+   "aliases": [
+    "L&F Co.",
+    "L&F Co"
+   ]
+  },
+  "talon": {
+   "name": "Talon Metals",
+   "aliases": [
+    "Talon"
+   ]
+  },
+  "vale": {
+   "name": "Vale",
+   "aliases": []
+  },
+  "catl": {
+   "name": "CATL",
+   "aliases": [
+    "Contemporary Amperex Technology Co. Limited",
+    "Contemporary Amperex Technology Co., Limited"
+   ]
+  },
+  "lges": {
+   "name": "LG Energy Solution",
+   "aliases": [
+    "LGES",
+    "LG Energy Solutions",
+    "LG Energy"
+   ]
+  },
+  "lgchem": {
+   "name": "LG Chem",
+   "aliases": []
+  },
+  "proterra": {
+   "name": "Proterra",
+   "aliases": []
+  },
+  "nikola": {
+   "name": "Nikola Corporation",
+   "aliases": [
+    "Nikola Corp.",
+    "Nikola"
+   ]
+  },
+  "vicinity": {
+   "name": "Vicinity Motors Corp.",
+   "aliases": [
+    "Vicinity Motors"
+   ]
+  },
+  "fisker": {
+   "name": "Fisker Inc.",
+   "aliases": [
+    "Fisker"
+   ]
+  },
+  "magna": {
+   "name": "Magna International",
+   "aliases": [
+    "Magna"
+   ]
+  },
+  "toyota": {
+   "name": "Toyota",
+   "aliases": []
+  },
+  "findreams": {
+   "name": "FinDreams",
+   "aliases": [
+    "FinDreams Battery",
+    "BYD's FinDreams"
+   ]
+  },
+  "byd": {
+   "name": "BYD",
+   "aliases": []
+  },
+  "borgwarner": {
+   "name": "BorgWarner",
+   "aliases": []
+  },
+  "borgwarner_ochang": {
+   "name": "BorgWarner Ochang",
+   "aliases": []
+  },
+  "ford": {
+   "name": "Ford",
+   "aliases": [
+    "Ford Motor Co.",
+    "Ford Motor"
+   ]
+  },
+  "gm": {
+   "name": "GM",
+   "aliases": [
+    "General Motors"
+   ]
+  },
+  "stellantis": {
+   "name": "Stellantis",
+   "aliases": []
+  },
+  "xpeng": {
+   "name": "XPeng",
+   "aliases": []
+  },
+  "kia": {
+   "name": "Kia",
+   "aliases": [
+    "Kia Motors"
+   ]
+  },
+  "hyundai": {
+   "name": "Hyundai",
+   "aliases": [
+    "Hyundai Motor",
+    "Hyundai Motor Group",
+    "Hyundai Motor Company"
+   ]
+  },
+  "mobis": {
+   "name": "Hyundai Mobis",
+   "aliases": []
+  },
+  "sunwoda": {
+   "name": "Sunwoda",
+   "aliases": [
+    "Xinwangda",
+    "Xinwangda Electronic"
+   ]
+  },
+  "eve": {
+   "name": "EVE Energy",
+   "aliases": []
+  },
+  "vw": {
+   "name": "Volkswagen",
+   "aliases": [
+    "VW",
+    "Volkswagen Group",
+    "VW Group"
+   ]
+  },
+  "volvo_cars": {
+   "name": "Volvo Cars",
+   "aliases": [
+    "Volvo Cars USA"
+   ]
+  },
+  "volvo_group": {
+   "name": "Volvo Group",
+   "aliases": []
+  },
+  "li_auto": {
+   "name": "Li Auto",
+   "aliases": []
+  },
+  "geely": {
+   "name": "Geely",
+   "aliases": []
+  },
+  "vremt": {
+   "name": "VREMT",
+   "aliases": []
+  },
+  "xiaomi": {
+   "name": "Xiaomi",
+   "aliases": []
+  },
+  "sk": {
+   "name": "SK Innovation",
+   "aliases": []
+  },
+  "sk_on": {
+   "name": "SK On",
+   "aliases": []
+  },
+  "luminar": {
+   "name": "Luminar",
+   "aliases": []
+  },
+  "polestar": {
+   "name": "Polestar",
+   "aliases": []
+  },
+  "aesc": {
+   "name": "Automotive Energy Supply Corporation",
+   "aliases": [
+    "AESC"
+   ]
+  },
+  "nissan": {
+   "name": "Nissan",
+   "aliases": []
+  },
+  "mercedes": {
+   "name": "Mercedes-Benz",
+   "aliases": [
+    "Mercedes"
+   ]
+  },
+  "bmw": {
+   "name": "BMW",
+   "aliases": [
+    "BMW Group"
+   ]
+  },
+  "gotion": {
+   "name": "Gotion High-Tech",
+   "aliases": [
+    "Gotion",
+    "Gotion-High Tech",
+    "Gotion High-Tech Co., Ltd."
+   ]
+  },
+  "basf": {
+   "name": "BASF",
+   "aliases": []
+  },
+  "abb": {
+   "name": "ABB",
+   "aliases": []
+  },
+  "ebusco": {
+   "name": "Ebusco",
+   "aliases": []
+  },
+  "inobat": {
+   "name": "InoBat",
+   "aliases": []
+  },
+  "honda": {
+   "name": "Honda",
+   "aliases": []
+  },
+  "lh": {
+   "name": "L-H Battery Company",
+   "aliases": [
+    "L-H Battery"
+   ]
+  },
+  "seres": {
+   "name": "Seres",
+   "aliases": [
+    "Aito"
+   ]
+  },
+  "hyperstrong": {
+   "name": "HyperStrong",
+   "aliases": []
+  },
+  "changan": {
+   "name": "Changan Automobile",
+   "aliases": [
+    "Changan"
+   ]
+  },
+  "togg": {
+   "name": "Togg",
+   "aliases": []
+  },
+  "leapmotor": {
+   "name": "Leapmotor",
+   "aliases": []
+  },
+  "leap_intl": {
+   "name": "Leapmotor International",
+   "aliases": []
+  },
+  "yutong": {
+   "name": "Zhengzhou Yutong Bus",
+   "aliases": [
+    "Yutong"
+   ]
+  },
+  "fbps": {
+   "name": "Freudenberg Battery Power System",
+   "aliases": [
+    "FBPS"
+   ]
+  },
+  "slate": {
+   "name": "Slate",
+   "aliases": []
+  },
+  "flatiron": {
+   "name": "Flatiron Energy Development",
+   "aliases": [
+    "Flatiron"
+   ]
+  },
+  "ultium": {
+   "name": "Ultium Cells",
+   "aliases": []
+  },
+  "micron": {
+   "name": "Micron Technology",
+   "aliases": [
+    "Micron"
+   ]
+  },
+  "qualcomm": {
+   "name": "Qualcomm",
+   "aliases": []
+  },
+  "visteon": {
+   "name": "Visteon",
+   "aliases": []
+  },
+  "harman": {
+   "name": "Harman",
+   "aliases": []
+  },
+  "joynext": {
+   "name": "Joynext",
+   "aliases": []
+  },
+  "denso": {
+   "name": "Denso",
+   "aliases": []
+  },
+  "astemo": {
+   "name": "Astemo",
+   "aliases": []
+  },
+  "tmmk": {
+   "name": "Toyota Motor Manufacturing Kentucky",
+   "aliases": []
+  },
+  "renault_nissan": {
+   "name": "Renault-Nissan",
+   "aliases": []
+  },
+  "halla": {
+   "name": "Halla Climate Control",
+   "aliases": [
+    "Halla"
+   ]
+  },
+  "doowon": {
+   "name": "Doowon Climate Control",
+   "aliases": [
+    "Doowon"
+   ]
+  },
+  "ssangyong": {
+   "name": "SsangYong Motor",
+   "aliases": [
+    "SsangYong"
+   ]
+  },
+  "lg_hausys": {
+   "name": "LG Hausys",
+   "aliases": []
+  },
+  "snt": {
+   "name": "S&T Dynamics",
+   "aliases": []
+  },
+  "continental": {
+   "name": "Continental Automotive",
+   "aliases": [
+    "Continental"
+   ]
+  },
+  "northvolt": {
+   "name": "Northvolt",
+   "aliases": []
+  },
+  "samsung_sdi": {
+   "name": "Samsung SDI",
+   "aliases": []
+  },
+  "shw": {
+   "name": "SHW Automotive",
+   "aliases": [
+    "SHW"
+   ]
+  },
+  "angstrom": {
+   "name": "Angstrom Automotive Group",
+   "aliases": [
+    "Angstrom",
+    "Angstrom Automotive"
+   ]
+  },
+  "anderton": {
+   "name": "Anderton Castings",
+   "aliases": [
+    "Anderton"
+   ]
+  },
+  "motras": {
+   "name": "Motras",
+   "aliases": []
+  },
+  "nio": {
+   "name": "Nio",
+   "aliases": [
+    "Nio Inc",
+    "Onvo"
+   ]
+  },
+  "calb": {
+   "name": "CALB",
+   "aliases": []
+  },
+  "stm": {
+   "name": "STMicroelectronics",
+   "aliases": []
+  },
+  "nantiao": {
+   "name": "Nanjing Nantiao Quanxing",
+   "aliases": []
+  },
+  "eguana": {
+   "name": "Eguana Technologies Inc.",
+   "aliases": [
+    "Eguana",
+    "Eguana Technologies"
+   ]
+  },
+  "mbe": {
+   "name": "Mercedes Benz Energy GmbH",
+   "aliases": [
+    "MBE",
+    "Mercedes Benz Energy"
+   ]
+  },
+  "qcells": {
+   "name": "Hanwha Q Cells",
+   "aliases": []
+  },
+  "acsolar": {
+   "name": "AC Solar Warehouse",
+   "aliases": []
+  },
+  "hexagon": {
+   "name": "Hexagon Purus",
+   "aliases": [
+    "Hexagon Purus ASA"
+   ]
+  },
+  "dtna": {
+   "name": "Daimler Truck North America",
+   "aliases": [
+    "DTNA"
+   ]
+  },
+  "hino": {
+   "name": "Hino Trucks",
+   "aliases": [
+    "Hino"
+   ]
+  },
+  "nemaska": {
+   "name": "Nemaska Lithium Inc.",
+   "aliases": [
+    "Nemaska Lithium"
+   ]
+  },
+  "livent": {
+   "name": "Livent Corporation",
+   "aliases": [
+    "Livent",
+    "FMC Corporation",
+    "FMC"
+   ]
+  },
+  "kai": {
+   "name": "Korea Aerospace Industries Co.",
+   "aliases": [
+    "KAI",
+    "Korea Aerospace Industries",
+    "Korea Aerospace"
+   ]
+  },
+  "boeing": {
+   "name": "Boeing",
+   "aliases": [
+    "Boeing Co."
+   ]
+  },
+  "hexcel": {
+   "name": "Hexcel Corporation",
+   "aliases": [
+    "Hexcel"
+   ]
+  },
+  "utc": {
+   "name": "UTC Aerospace Systems",
+   "aliases": []
+  },
+  "broadcom": {
+   "name": "Broadcom",
+   "aliases": []
+  },
+  "apple": {
+   "name": "Apple",
+   "aliases": []
+  },
+  "sirona": {
+   "name": "Sirona Biochem Corp.",
+   "aliases": [
+    "Sirona",
+    "Sirona Biochem"
+   ]
+  },
+  "rodan": {
+   "name": "Rodan + Fields",
+   "aliases": [
+    "R+F"
+   ]
+  },
+  "aphria": {
+   "name": "Aphria Inc.",
+   "aliases": [
+    "Aphria"
+   ]
+  },
+  "emblem": {
+   "name": "Emblem Corp.",
+   "aliases": [
+    "Emblem"
+   ]
+  },
+  "cvg": {
+   "name": "CVG",
+   "aliases": []
+  },
+  "purecircle": {
+   "name": "PureCircle",
+   "aliases": []
+  },
+  "merisant": {
+   "name": "Merisant",
+   "aliases": []
+  }
+ },
+ "documents": [
+  {
+   "doc_id": "9840c98574f470fa",
+   "label": "w01",
+   "url": "https://electrek.co/2024/10/18/rivian-rivn-clashes-bosch-legal-battle-over-ev-motors/",
+   "title": "Rivian (RIVN) clashes with Bosch in new legal battle over EV motors",
+   "published_at": "2024-10-18",
+   "text_sha256": "9840c98574f470fa11be3293b044c742f6990a2948749a60edd2fc72188a35a2",
+   "category": "ended",
+   "event_group": "w01",
+   "relations": [
+    {
+     "supplier": "bosch",
+     "customer": "rivian",
+     "state": "ended",
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2019",
+       "evidence": [
+        "In 2019, Rivian and Bosch signed an agreement to supply e-motors for its electric models, the R1T and R1S."
+       ]
+      },
+      {
+       "status": "past_only",
+       "date": "2022",
+       "evidence": [
+        "As a result, Bosch failed to live up to its commitment, supplying just 101,000 EV motors in 2022, less than half of the requirement."
+       ]
+      },
+      {
+       "status": "ended",
+       "date": "2023-09",
+       "scope": "whole",
+       "evidence": [
+        "Rivian canceled the contract in September 2023, according to Bosch, as it developed its own e-motors."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "3617433b31cbbc32",
+   "label": "w02",
+   "url": "https://electrek.co/2022/11/15/panasonic-secures-high-nickel-cathode-deal-tesla-co-founder-redwood/",
+   "title": "Panasonic secures massive high-nickel cathode deal with Tesla co-founder’s Redwood",
+   "published_at": "2022-11-15",
+   "text_sha256": "3617433b31cbbc32eb0803bafc496405147f9a2c2436a93ca121a4f0f2d0d513",
+   "category": "planned",
+   "event_group": "w02",
+   "relations": [
+    {
+     "supplier": "redwood",
+     "customer": "panasonic",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2025",
+       "evidence": [
+        "Panasonic will source Redwood’s cathode material for battery cell production in Panasonic’s new Kansas plant, targeted to come online in 2025.",
+        "Redwood Materials, a company founded by Tesla co-founder JB Straubel, announced that it will supply high-nickel cathode material for battery cell production in Panasonic’s new Kansas plant."
+       ]
+      },
+      {
+       "status": "planned_start",
+       "product": "copper foil",
+       "evidence": [
+        "It sort of already happened as the company reached a deal to supply Panasonic with copper foil at Tesla Gigafactory Nevada where Panasonic produces battery cells for Tesla."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "panasonic",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "It sort of already happened as the company reached a deal to supply Panasonic with copper foil at Tesla Gigafactory Nevada where Panasonic produces battery cells for Tesla."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "0419bbe30bd42a00",
+   "label": "w03",
+   "url": "https://electrek.co/2025/12/29/tesla-4680-battery-supply-chain-collapses-partner-writes-down-dea/",
+   "title": "Tesla’s 4680 battery supply chain collapses as partner writes down deal by 99%",
+   "published_at": "2025-12-29",
+   "text_sha256": "0419bbe30bd42a00175a19f9a4c084c6a831926ef16722d373b457a897be6500",
+   "category": "ended",
+   "event_group": "lf-tesla",
+   "relations": [
+    {
+     "supplier": "lf",
+     "customer": "tesla",
+     "state": "ended",
+     "doubt": true,
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2023",
+       "evidence": [
+        "In early 2023, L&F announced a $2.9 billion contract to supply high-nickel cathode materials directly to Tesla."
+       ]
+      },
+      {
+       "status": "ended",
+       "date": "2025-12-29",
+       "scope": "unknown",
+       "change": "reduced",
+       "evidence": [
+        "A major link in Tesla’s 4680 battery supply chain has just snapped.",
+        "South Korean battery material supplier L&F Co. announced today that the value of its massive supply deal with Tesla has been slashed by over 99%, signaling a catastrophic drop in demand for the automaker’s in-house battery cells.",
+        "In a regulatory filing today, L&F revealed that the contract’s value has been written down to just $7,386.",
+        "A 99% reduction in a supply contract basically means the contract was cancelled."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "f27d5467ea1ba0a1",
+   "label": "w04",
+   "url": "https://electrek.co/2022/01/10/tesla-signs-deal-source-nickel-battery-production-upcoming-new-mine-us/",
+   "title": "Tesla signs deal to source nickel for battery production from upcoming new mine in the US",
+   "published_at": "2022-01-10",
+   "text_sha256": "f27d5467ea1ba0a14411d105a7dc039165e356c99fef0646697c64de5d1a7700",
+   "category": "planned",
+   "event_group": "w04",
+   "relations": [
+    {
+     "supplier": "talon",
+     "customer": "tesla",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2026",
+       "evidence": [
+        "Talon Metals, which is working on just such an endeavor in central Minnesota – called Tamarack Project – announced today that it signed a deal with Tesla to supply the automaker with 75,000 metric tonnes (165 million pounds) of nickel in concentrate.",
+        "The Tamarack project is expected to enter its production phase in 2026."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "vale",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Vale, the Brazilian mining giant, is Tesla’s main nickel supplier, and the company has recently done a big deal to secure nickel supply from New Caledonia."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "62609c4d2e189522",
+   "label": "w05",
+   "url": "https://electrek.co/2021/02/26/elon-musk-tesla-shifting-more-electric-cars-lfp-batteries-nickel-supply-concerns/",
+   "title": "Elon Musk says Tesla is shifting more electric cars to LFP batteries over nickel supply concerns",
+   "published_at": "2021-02-26",
+   "text_sha256": "62609c4d2e189522d7a77ff08ed829cef4a4d0c5d89f14ed6ff62d733c86c777",
+   "category": "none",
+   "event_group": "w05",
+   "relations": [],
+   "split": "tune"
+  },
+  {
+   "doc_id": "6e9dece2668d493a",
+   "label": "w06",
+   "url": "https://electrek.co/2021/06/28/tesla-signs-battery-cell-agreement-with-catl-race-secure-large-supply/",
+   "title": "Tesla signs new battery cell agreement with CATL in race to secure large battery supply",
+   "published_at": "2021-06-28",
+   "text_sha256": "6e9dece2668d493a722b44d052f18c2ac2e46a6fe464003f4e2b421e4aa24da2",
+   "category": "renewed",
+   "event_group": "w06",
+   "relations": [
+    {
+     "supplier": "catl",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Tesla’s partnership with CATL has already been really useful for the automaker to ramp up production at Gigafactory Shanghai by starting Model 3 production with lithium iron battery cells.",
+        "With the start of production at Gigafactory Shanghai, Tesla started approving other suppliers, namely LG Chem (now LG Energy Solution) and CATL."
+       ]
+      },
+      {
+       "status": "renewed",
+       "date": "2021-06-28",
+       "evidence": [
+        "Tesla has signed a new long-term battery cell agreement with CATL, China’s biggest battery manufacturer, amid the race to secure a large battery supply in the auto industry.",
+        "Now, CATL has announced that it has signed a new “Production Pricing Agreement” that will secure battery cell supply between January 2022 and December 2025."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "panasonic",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "For the longest time, Tesla had only approved Panasonic as a cell supplier for its electric vehicles."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lges",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "With the start of production at Gigafactory Shanghai, Tesla started approving other suppliers, namely LG Chem (now LG Energy Solution) and CATL."
+       ]
+      }
+     ]
+    }
+   ],
+   "names": {
+    "LG Chem": "lges"
+   },
+   "split": "test"
+  },
+  {
+   "doc_id": "ec3def7be7b100a8",
+   "label": "w07",
+   "url": "https://electrek.co/2022/01/18/proterra-announces-long-term-supply-agreement-to-provide-battery-tech-to-nikola-tre-trucks/",
+   "title": "Proterra announces long-term supply agreement to provide battery tech to Nikola Tre trucks",
+   "published_at": "2022-01-18",
+   "text_sha256": "ec3def7be7b100a8828cfe38434f50beb9b0039fc5df66077bbe07ca7fa23b1e",
+   "category": "planned",
+   "event_group": "w07",
+   "relations": [
+    {
+     "supplier": "proterra",
+     "customer": "nikola",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2022",
+       "evidence": [
+        "As part of a new multi-year supply agreement, Proterra will provide its proprietary battery technology to power Nikola’s Tre BEVs and FCEVs.",
+        "Proterra said it will begin delivering prototype systems to Nikola Corp. in Q2 of this year.",
+        "With its latest announcement, Proterra has locked in yet another commercial customer in Nikola Corp. signing multi-year supply agreement."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "proterra",
+     "customer": "vicinity",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "Last week, we covered news that Proterra had signed a long-term agreement with Vicinity Motors Corp. to provide battery systems to at least 600 commercial EVs over the next two years."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "1acde09ef3c29ecc",
+   "label": "w08",
+   "url": "https://electrek.co/2021/11/02/catl-to-supply-batteries-for-upcoming-fisker-ocean-suv/",
+   "title": "CATL to supply batteries for upcoming Fisker Ocean SUV",
+   "published_at": "2021-11-02",
+   "text_sha256": "1acde09ef3c29ecc9b737a3727380ecfe9103aa7a37217f9dad4d42bab0f123c",
+   "category": "planned",
+   "event_group": "w08",
+   "relations": [
+    {
+     "supplier": "catl",
+     "customer": "fisker",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2023",
+       "evidence": [
+        "The company has stated that from 2023-2025, CATL will provide an annual battery capacity of over 5 GWh.",
+        "Fisker Inc. has announced a formal agreement with CATL to supply batteries to the upcoming Ocean electric SUV, as it approaches production next year.",
+        "In a press release today, Fisker Inc. shared that it has signed a formal agreement with CATL to acquire two different battery chemistries for its Ocean EV.",
+        "CATL will provide small and large battery packs of different chemistries to Fisker over the next few years, delivering an initial annual capacity of over five-gigawatt hours (GWh).",
+        "After briefly dabbling in solid-state battery technologies, Fisker Inc. has refocused on more viable and scalable battery chemistry for the Ocean SUV and has tapped CATL to become its main supplier over the next four years."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "magna",
+     "customer": "fisker",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "With series production to follow a year later, Fisker Inc. already has manufacturing deals in place with the likes of Magna International, which we covered earlier this year."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "catl",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "CATL is a major manufacturer of batteries for many, including Tesla."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "6ffa65a364528cd9",
+   "label": "w09",
+   "url": "https://electrek.co/2022/05/06/tesla-list-battery-material-suppliers-long-term-nickel-deal-vale/",
+   "title": "Tesla releases list of battery material suppliers, confirms long-term nickel deal with Vale",
+   "published_at": "2022-05-06",
+   "text_sha256": "6ffa65a364528cd95a2e1bbe63e23db37352357bd2ad4ffc30f9a0a650adff92",
+   "category": "running",
+   "event_group": "w09",
+   "relations": [
+    {
+     "supplier": "vale",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Tesla has released a list of direct battery material suppliers and confirmed that it has a long-term nickel deal with Vale, the world’s largest nickel producer.",
+        "Vale notes the disclosure by Tesla Inc today and confirms it signed a long-term contract with Tesla Inc to supply Class 1 nickel in the United States from its operations in Canada.",
+        "We are pleased to have the leading electric vehicle manufacturer Tesla among our customers.",
+        "Most of these suppliers were known to have a relationship with Tesla; Vale has been rumored lately to have “secret deals” for long-term nickel supply with Tesla."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "df68aae491015a27",
+   "label": "w10",
+   "url": "https://electrek.co/2024/11/07/lg-energy-solution-to-provide-rivian-4695-cylindrical-batteries-produced-in-the-us-for-the-r2/",
+   "title": "LG Energy Solution to provide Rivian 4695 cylindrical batteries produced in the US for the R2",
+   "published_at": "2024-11-07",
+   "text_sha256": "df68aae491015a271964636602a5fd0119ecfdc8e31b96de72c52fa40294bad4",
+   "category": "planned",
+   "event_group": "w10",
+   "relations": [
+    {
+     "supplier": "lges",
+     "customer": "rivian",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "Battery manufacturer LG Energy Solution just announced that its Arizona subsidiary has signed a long-term supply agreement with US automaker Rivian for 4695 cylindrical batteries.",
+        "The company has signed on to provide Rivian with its advanced 4695 cylindrical batteries for over five years, delivering a total energy capacity of 67 GWh during that time.",
+        "Today, the company announced a new deal for those 4695 cylindrical batteries, which will be produced in Arizona and delivered to Rivian for its R2 models.",
+        "Today, we also learned that the batteries for Rivian will eventually be manufactured at its pending facility in Arizona within the first year of production, then delivered to Rivian’s assembly plant in Normal, Illinois, where they will be implemented in R2 models sold in the North American market."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lges",
+     "customer": "toyota",
+     "state": "active",
+     "doubt": true,
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Toyota also has a supply agreement in place with LG Energy Solution."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "31d7add574b11b22",
+   "label": "w11",
+   "url": "https://electrek.co/2024/02/15/byd-signs-deal-ford-gm-supplier-use-lfp-battery-packs/",
+   "title": "BYD secures license deal with Ford and GM supplier to use its LFP battery packs for EVs",
+   "published_at": "2024-02-15",
+   "text_sha256": "31d7add574b11b22f801f7d8de58a5363705ef8963ca369f9132eca6788bc892",
+   "category": "planned",
+   "event_group": "w11",
+   "relations": [
+    {
+     "supplier": "findreams",
+     "customer": "borgwarner",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "In addition to receiving BYD’s Blade cells to build battery packs, BorgWarner will also gain rights to FinDreams battery’s IP, including the design and manufacturing process.",
+        "The supplier will be the preferred manufacturer of LFP battery packs using FinDream’s Blade battery cells in the Americas, Europe, and other regions in Asia Pacific.",
+        "BorgWarner announced the strategic agreement with BYD’s battery unit, FinDreams."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "borgwarner",
+     "customer": "ford",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Meanwhile, BorgWarner, which supplies auto parts to Ford, GM, and Stellantis, to name a few, has recently doubled down on the Chinese market.",
+        "Its latest deal gives Ford and GM supplier BorgWarner rights to its BYD Blade battery packs."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "borgwarner",
+     "customer": "gm",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Meanwhile, BorgWarner, which supplies auto parts to Ford, GM, and Stellantis, to name a few, has recently doubled down on the Chinese market.",
+        "Its latest deal gives Ford and GM supplier BorgWarner rights to its BYD Blade battery packs."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "borgwarner",
+     "customer": "stellantis",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Meanwhile, BorgWarner, which supplies auto parts to Ford, GM, and Stellantis, to name a few, has recently doubled down on the Chinese market."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "borgwarner",
+     "customer": "xpeng",
+     "state": "active",
+     "events": [
+      {
+       "status": "started",
+       "date": "2024-02",
+       "evidence": [
+        "BorgWarner also began building eMotor rotors and Stators for XPeng last week."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "byd",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Although many automakers, including Tesla, Kia, Hyundai, and Toyota, already use BYD’s Blade batteries overseas, the move shows how far ahead BYD is."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "byd",
+     "customer": "kia",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Although many automakers, including Tesla, Kia, Hyundai, and Toyota, already use BYD’s Blade batteries overseas, the move shows how far ahead BYD is."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "byd",
+     "customer": "hyundai",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Although many automakers, including Tesla, Kia, Hyundai, and Toyota, already use BYD’s Blade batteries overseas, the move shows how far ahead BYD is."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "byd",
+     "customer": "toyota",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Although many automakers, including Tesla, Kia, Hyundai, and Toyota, already use BYD’s Blade batteries overseas, the move shows how far ahead BYD is."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "325905d13452abd3",
+   "label": "w12",
+   "url": "https://electrek.co/2026/04/10/tesla-adds-sunwoda-fifth-global-battery-supplier-cost-pressure/",
+   "title": "Tesla adds China’s Sunwoda as fifth global EV battery supplier amid margin pressure",
+   "published_at": "2026-04-10",
+   "text_sha256": "325905d13452abd3872fca53621b4afe7c24b77a0801bb033eeb45f5bc58c4ec",
+   "category": "started",
+   "event_group": "lf-tesla",
+   "relations": [
+    {
+     "supplier": "sunwoda",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "started",
+       "evidence": [
+        "Tesla has added Sunwoda (also known as Xinwangda) as its fifth global power battery cell supplier, with LFP cells already shipping on Shanghai-built vehicles destined for export markets.",
+        "According to a report from Chinese outlet 36kr, Sunwoda’s EV battery subsidiary is now manufacturing third-generation lithium iron phosphate (LFP) cells at its Yiwu, Zhejiang facility and shipping them to Tesla’s Shanghai Gigafactory.",
+        "Sunwoda makes it five."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "catl",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Tesla’s existing power battery suppliers include CATL, Panasonic, LG Energy Solution, and BYD.",
+        "Unlike Tesla’s existing arrangement with CATL, where CATL supplies both cells and modules, Tesla is purchasing cells only from Sunwoda and handling module and pack assembly in-house."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "panasonic",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Tesla’s existing power battery suppliers include CATL, Panasonic, LG Energy Solution, and BYD."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lges",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Tesla’s existing power battery suppliers include CATL, Panasonic, LG Energy Solution, and BYD."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "byd",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Tesla’s existing power battery suppliers include CATL, Panasonic, LG Energy Solution, and BYD."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "eve",
+     "customer": "tesla",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "Tesla also recently signed a supply agreement with EVE Energy for energy storage cells — a separate business from its vehicle battery supply chain."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "sunwoda",
+     "customer": "vw",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "The company ranked first in China’s hybrid battery installed capacity for three consecutive years from 2021 to 2023 and already supplies cells to Volkswagen, Volvo, Li Auto, and Geely."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "sunwoda",
+     "customer": "volvo_cars",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "The company ranked first in China’s hybrid battery installed capacity for three consecutive years from 2021 to 2023 and already supplies cells to Volkswagen, Volvo, Li Auto, and Geely."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "sunwoda",
+     "customer": "li_auto",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "The company ranked first in China’s hybrid battery installed capacity for three consecutive years from 2021 to 2023 and already supplies cells to Volkswagen, Volvo, Li Auto, and Geely."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "sunwoda",
+     "customer": "geely",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "The company ranked first in China’s hybrid battery installed capacity for three consecutive years from 2021 to 2023 and already supplies cells to Volkswagen, Volvo, Li Auto, and Geely."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "sunwoda",
+     "customer": "xiaomi",
+     "state": "planned",
+     "doubt": true,
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "The company is also reportedly set to supply batteries for Xiaomi’s upcoming vehicles, deploying a 30-to-50-person team stationed adjacent to Xiaomi’s Shanghai office to ensure fast turnaround — a level of customer service that suggests Sunwoda is aggressively chasing market share from CATL."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "sunwoda",
+     "customer": "vremt",
+     "state": "ended",
+     "doubt": true,
+     "events": [
+      {
+       "status": "ended",
+       "date": "2023",
+       "scope": "part",
+       "evidence": [
+        "Geely’s unit had claimed 2.3 billion yuan ($330 million) in damages over alleged defects in LFP cells supplied for the Zeekr 001 between 2021 and 2023."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lf",
+     "customer": "tesla",
+     "state": "ended",
+     "doubt": true,
+     "events": [
+      {
+       "status": "ended",
+       "scope": "unknown",
+       "change": "reduced",
+       "evidence": [
+        "Tesla’s 4680 battery supply chain has largely collapsed, with key partner L&F Co. writing down its massive cathode supply deal by 99%."
+       ]
+      }
+     ]
+    }
+   ],
+   "names": {
+    "Volvo": "volvo_cars"
+   },
+   "split": "tune"
+  },
+  {
+   "doc_id": "0d8e194699ab454e",
+   "label": "w13",
+   "url": "https://electrek.co/2021/02/23/hyundai-taps-catl-and-sk-innovation-to-supply-more-batteries-for-e-gmp/",
+   "title": "Hyundai taps CATL and SK Innovation to supply more batteries for E-GMP",
+   "published_at": "2021-02-23",
+   "text_sha256": "0d8e194699ab454e729cec09d89aa297847b1006a6e4a2f9c4eddd0e744bd618",
+   "category": "planned",
+   "event_group": "w13",
+   "relations": [
+    {
+     "supplier": "sk",
+     "customer": "hyundai",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Previously, SK Innovation supplied the batteries for the first volume of E-GMPs to be produced.",
+        "SK Innovation provided the batteries for Hyundai’s Ioniq 5.",
+        "Both CATL and SK Innovation are familiar with the process, as they have previously delivered to Hyundai’s E-GMP production in the past."
+       ]
+      },
+      {
+       "status": "planned_start",
+       "evidence": [
+        "Hyundai Motor Group just announced it has chosen both SK Innovation and CATL as battery suppliers for its E-GMP.",
+        "The Asian battery manufacturers will provide the third batch of lithium-ion battery cells for Hyundai’s electric vehicles launching after 2023.",
+        "Now that it has been tapped to provide a third batch, it’s safe to say that SK’s batteries will continue to power E-GMPs for the next few years."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "catl",
+     "customer": "hyundai",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Additionally, CATL supplies the batch of batteries for the second wave of E-GMPs.",
+        "Both CATL and SK Innovation are familiar with the process, as they have previously delivered to Hyundai’s E-GMP production in the past."
+       ]
+      },
+      {
+       "status": "planned_start",
+       "evidence": [
+        "Hyundai Motor Group just announced it has chosen both SK Innovation and CATL as battery suppliers for its E-GMP.",
+        "The Asian battery manufacturers will provide the third batch of lithium-ion battery cells for Hyundai’s electric vehicles launching after 2023.",
+        "According to a report from The Elec, CATL will be supplying batteries for two of the three Hyundai vehicles scheduled to launch after 2023."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lges",
+     "customer": "hyundai",
+     "state": "planned",
+     "events": [
+      {
+       "status": "past_only",
+       "evidence": [
+        "Previously, Hyundai Motor Group has also worked with LG Energy Solutions in Korea for its batteries."
+       ]
+      },
+      {
+       "status": "planned_start",
+       "date": "2024",
+       "evidence": [
+        "Despite that, The Elec states that LG Energy Solutions will still supply batteries through its joint venture with Hyundai in Indonesia.",
+        "Those batteries will be in the Ioniq 7, in 2024."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "043dec5a8df91ae3",
+   "label": "w14",
+   "url": "https://electrek.co/2025/11/23/volvo-set-to-ditch-lidar-for-2026-and-luminar-is-big-mad/",
+   "title": "Volvo set to ditch LiDAR for 2026 – and Luminar is BIG mad",
+   "published_at": "2025-11-23",
+   "text_sha256": "043dec5a8df91ae3d9ba3bf4d6fd7ae1b53945bc590b4628f77e527a50019ba5",
+   "category": "ended",
+   "event_group": "luminar-volvo",
+   "relations": [
+    {
+     "supplier": "luminar",
+     "customer": "volvo_cars",
+     "state": "ended",
+     "events": [
+      {
+       "status": "ended",
+       "date": "2025-11-14",
+       "scope": "whole",
+       "evidence": [
+        "On November 14, Luminar confirmed that Volvo had terminated its contract altogether, in a blow that could leave Luminar rethinking its long-term future and planning litigation against its biggest ex-customer.",
+        "In a recent SEC filing following a missed interest payment on its 2L notes, Luminar confirmed that Volvo’s new ES90 and EX90 flagship models (along with the new Polestar 3) would no longer be offered with LiDAR from Luminar."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "luminar",
+     "customer": "polestar",
+     "state": "ended",
+     "events": [
+      {
+       "status": "ended",
+       "scope": "unknown",
+       "evidence": [
+        "In a recent SEC filing following a missed interest payment on its 2L notes, Luminar confirmed that Volvo’s new ES90 and EX90 flagship models (along with the new Polestar 3) would no longer be offered with LiDAR from Luminar."
+       ]
+      }
+     ]
+    }
+   ],
+   "names": {
+    "Volvo": "volvo_cars"
+   },
+   "split": "test"
+  },
+  {
+   "doc_id": "280255ab00362b68",
+   "label": "w15",
+   "url": "https://electrek.co/2026/07/29/volvo-drops-lidar-ex90-es90-compensation/",
+   "title": "Volvo drops lidar for good on EX90 and ES90, pays owner compensation",
+   "published_at": "2026-07-29",
+   "text_sha256": "280255ab00362b68f2b5c494cb9287b8961c4c500b3c51deafd22b92035db97d",
+   "category": "ended",
+   "event_group": "luminar-volvo",
+   "relations": [
+    {
+     "supplier": "luminar",
+     "customer": "volvo_cars",
+     "state": "ended",
+     "events": [
+      {
+       "status": "ended",
+       "date": "2025-11-14",
+       "scope": "whole",
+       "evidence": [
+        "Volvo terminated the contract entirely on November 14, citing supply chain risk and what it called Luminar’s failure to meet its contractual obligations.",
+        "“Volvo Cars has ended its partnership with the company’s supplier of LiDAR technology and has discontinued its plans to develop LiDAR-based functions for the EX90 and ES90,” he said.",
+        "In Norway, that payout is NOK 18,000 (about $1,900) per car, one of several market-by-market checks Volvo is writing after cutting ties with lidar supplier Luminar."
+       ]
+      }
+     ]
+    }
+   ],
+   "names": {
+    "Volvo": "volvo_cars"
+   },
+   "split": "test"
+  },
+  {
+   "doc_id": "65ab3639716764fb",
+   "label": "w16",
+   "url": "https://electrek.co/2018/08/03/nissan-sells-battery-cell-manufacturing-division/",
+   "title": "Nissan finally sells its battery cell manufacturing division",
+   "published_at": "2018-08-03",
+   "text_sha256": "65ab3639716764fb00b5d1c98c9731ec633bcf00542daf29cecf7d0446cb818f",
+   "category": "running",
+   "event_group": "w16",
+   "relations": [
+    {
+     "supplier": "aesc",
+     "customer": "nissan",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "For over two years now, the Japanese automaker has been rumored to be looking for a buyer to take over Automotive Energy Supply Corporation (AESC), which manufactures battery cells for Nissan’s electric vehicles."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lgchem",
+     "customer": "nissan",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2019",
+       "evidence": [
+        "The move comes as Nissan’s next version of the Leaf is going to use LG Chem batteries instead of its own AESC battery cells in the current Leaf.",
+        "Information that leaked from a Nissan presentation earlier this year showed that the Japanese automaker is preparing a powertrain update for the 2019 version that would include a new 60 kWh battery pack with LG Chem cells."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "panasonic",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "At some point in 2014, AESC, which is also partly owned by NEC, became one of the largest electric vehicle battery manufacturers, second only to Panasonic, Tesla’s battery cell supplier."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "fc083c4bc03e16db",
+   "label": "w17",
+   "url": "https://electrek.co/2022/08/12/catl-announces-giant-new-100-gwh-battery-plant-hungary/",
+   "title": "CATL announces giant new 100 GWh battery plant in Hungary",
+   "published_at": "2022-08-12",
+   "text_sha256": "fc083c4bc03e16db93384704df84f84946a8ff226326f7a6711ae33c5fb7fc60",
+   "category": "running",
+   "event_group": "w17",
+   "relations": [
+    {
+     "supplier": "catl",
+     "customer": "mercedes",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Debrecen is located at the heart of Europe, and with close proximity to some auto plants of its customers such as Mercedes-Benz, BMW, Stellantis and Volkswagen, CATL’s Debrecen plant will enable it to better cope with the battery demands of the European market, improve its global production network development, and help accelerate e-mobility and energy transition in Europe.",
+        "CATL confirmed that the new plant is going to supply European automakers including Mercedes-Benz, BMW, Stellantis and Volkswagen:",
+        "CATL, the world’s largest battery manufacturer, has announced a plan to build a giant new battery plant in Hungary to supply automakers like Mercedes-Benz and BMW."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "catl",
+     "customer": "bmw",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Debrecen is located at the heart of Europe, and with close proximity to some auto plants of its customers such as Mercedes-Benz, BMW, Stellantis and Volkswagen, CATL’s Debrecen plant will enable it to better cope with the battery demands of the European market, improve its global production network development, and help accelerate e-mobility and energy transition in Europe.",
+        "CATL confirmed that the new plant is going to supply European automakers including Mercedes-Benz, BMW, Stellantis and Volkswagen:",
+        "CATL, the world’s largest battery manufacturer, has announced a plan to build a giant new battery plant in Hungary to supply automakers like Mercedes-Benz and BMW."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "catl",
+     "customer": "stellantis",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Debrecen is located at the heart of Europe, and with close proximity to some auto plants of its customers such as Mercedes-Benz, BMW, Stellantis and Volkswagen, CATL’s Debrecen plant will enable it to better cope with the battery demands of the European market, improve its global production network development, and help accelerate e-mobility and energy transition in Europe.",
+        "CATL confirmed that the new plant is going to supply European automakers including Mercedes-Benz, BMW, Stellantis and Volkswagen:"
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "catl",
+     "customer": "vw",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Debrecen is located at the heart of Europe, and with close proximity to some auto plants of its customers such as Mercedes-Benz, BMW, Stellantis and Volkswagen, CATL’s Debrecen plant will enable it to better cope with the battery demands of the European market, improve its global production network development, and help accelerate e-mobility and energy transition in Europe.",
+        "CATL confirmed that the new plant is going to supply European automakers including Mercedes-Benz, BMW, Stellantis and Volkswagen:"
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "catl",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "started",
+       "evidence": [
+        "After Tesla started production in China at Gigafactory Shanghai, CATL became a supplier to Tesla and helped the automaker turn Gigafactory Shanghai into the largest electric vehicle factory in the world."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "6f521e4dc9f4cb13",
+   "label": "w19",
+   "url": "https://electrek.co/2023/09/19/gotion-high-tech-and-inobat-to-establish-a-20-gwh-battery-plant-in-europe-supply-vw-brand-evs/",
+   "title": "Gotion High-Tech and InoBat to establish a 20 GWh battery plant in Europe to supply VW EVs",
+   "published_at": "2023-09-19",
+   "text_sha256": "6f521e4dc9f4cb13742837f98e1f46c141cbd7aeb4a426a9a4ff1b952a7af9bb",
+   "category": "planned",
+   "event_group": "gotion-vw",
+   "relations": [
+    {
+     "supplier": "gotion",
+     "customer": "vw",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "As a Tier 1 battery supplier to its top shareholder Volkswagen Group, Gotion will look to InoBat to help it provide the German automaker and other marques with EV batteries… but where will the joint venture set up shop?",
+        "As part of Volkswagen Group’s 24.77% ownership of Gotion High-Tech, the latter has an exclusive contract to supply the former with EV batteries outside of China."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "gotion",
+     "customer": "basf",
+     "state": "planned",
+     "doubt": true,
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "That milestone was joined by news of several new customer contracts in Europe, including BASF, ABB, and Ebusco."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "gotion",
+     "customer": "abb",
+     "state": "planned",
+     "doubt": true,
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "That milestone was joined by news of several new customer contracts in Europe, including BASF, ABB, and Ebusco."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "gotion",
+     "customer": "ebusco",
+     "state": "planned",
+     "doubt": true,
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "That milestone was joined by news of several new customer contracts in Europe, including BASF, ABB, and Ebusco."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "gotion",
+     "customer": "inobat",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "At the time Gotion said it would provide InoBat with raw materials plus share its R&D, cell production, and battery recycling know-how to help expedite the former’s technology into mass production."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "8072ccb0ce12010d",
+   "label": "w20",
+   "url": "https://electrek.co/2025/12/26/honda-buys-out-ev-battery-plant-in-the-us-new-lineup/",
+   "title": "Honda buys out EV battery plant in the US for nearly $3B as it preps for an all-new lineup",
+   "published_at": "2025-12-26",
+   "text_sha256": "8072ccb0ce12010dc8909ae8f6922e078e2f8dba2d4a60e2580e37d72dfe6414",
+   "category": "ended",
+   "event_group": "lges-ford-end",
+   "relations": [
+    {
+     "supplier": "lges",
+     "customer": "ford",
+     "state": "ended",
+     "events": [
+      {
+       "status": "ended",
+       "date": "2025-12",
+       "scope": "unknown",
+       "evidence": [
+        "The announcement comes after Ford canceled its EV battery supply deal with LG Energy Solution earlier this month, worth 9.6 trillion won (6.6 billion)."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lh",
+     "customer": "honda",
+     "state": "planned",
+     "doubt": true,
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2026",
+       "evidence": [
+        "Although the facility is still on track to begin producing EV batteries next year, it will now be fully owned by Honda.",
+        "Honda will use the batteries to power up its new dedicated EV lineup, starting with the Acura RSX next year."
+       ]
+      }
+     ]
+    }
+   ],
+   "names": {
+    "LG": "lges"
+   },
+   "split": "tune"
+  },
+  {
+   "doc_id": "4e7dc6726c4b70a6",
+   "label": "w21",
+   "url": "https://electrek.co/2026/01/28/tesla-puts-4680-battery-cells-back-in-model-y/",
+   "title": "Tesla puts 4680 battery cells back in Model Y; Here’s why",
+   "published_at": "2026-01-28",
+   "text_sha256": "4e7dc6726c4b70a61153fdfb0fde047c45d7b16c032fb0b2bb2ee94b8e2c9574",
+   "category": "ended",
+   "event_group": "lf-tesla",
+   "relations": [
+    {
+     "supplier": "lf",
+     "customer": "tesla",
+     "state": "ended",
+     "doubt": true,
+     "events": [
+      {
+       "status": "ended",
+       "date": "2025-12",
+       "scope": "unknown",
+       "change": "reduced",
+       "evidence": [
+        "December 2025: In a sign of how badly things have gone, Tesla’s 4680 supply chain partner L&F Co. wrote down its $2.9 billion cathode supply deal with Tesla by over 99%, to just $7,386, citing a “change in supply quantity.”",
+        "The L&F write-down last month told the real story: Tesla isn’t ramping 4680 production at scale."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "c183975577ff8ab3",
+   "label": "w22",
+   "url": "https://cnevpost.com/2025/11/21/gotion-starts-delivering-unified-cells-vw/",
+   "title": "Gotion starts delivering unified battery cells to VW",
+   "published_at": "2025-11-21",
+   "text_sha256": "c183975577ff8ab3e7490a2ab99f2ecae014cad77495e8fef75ee484ce72e11a",
+   "category": "started",
+   "event_group": "gotion-vw",
+   "relations": [
+    {
+     "supplier": "gotion",
+     "customer": "vw",
+     "state": "active",
+     "events": [
+      {
+       "status": "started",
+       "date": "2025-11-20",
+       "evidence": [
+        "China's battery giant Gotion High-tech (SHE: 002074) has commenced mass production of its Unified Cells for Volkswagen, with deliveries to the German automaker beginning on November 20.",
+        "Gotion will supply Volkswagen with high-performance lithium iron phosphate (LFP) and other unified cells from 2026 to 2032, the battery maker said."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "0ad263a088fcbc99",
+   "label": "w23",
+   "url": "https://cnevpost.com/2026/10/11/catl-deal-seres-expand-aito-battery-capacity/",
+   "title": "CATL signs long-term strategic deal with Seres to expand Aito battery capacity",
+   "published_at": "2026-10-11",
+   "text_sha256": "0ad263a088fcbc99ab9a491d7d74f1b98b4fffcb9de735dba18b0ed6257ade8c",
+   "category": "renewed",
+   "event_group": "w23",
+   "relations": [
+    {
+     "supplier": "catl",
+     "customer": "seres",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Aito has used CATL batteries in all its models since the brand's inception, and cumulative deliveries have surpassed 1.2 million vehicles, the Chinese battery giant said in a statement.",
+        "On June 30, 2025, CATL began operating 2 CTP (cell-to-pack) 2.0 battery pack production lines at the Seres plant, providing a local supply of battery systems for Aito vehicles."
+       ]
+      },
+      {
+       "status": "renewed",
+       "date": "2026-10-10",
+       "evidence": [
+        "The companies signed the agreement on Saturday in Chongqing, where Seres is headquartered.",
+        "CATL (HKEX: 3750) has signed a long-term strategic cooperation agreement with Seres (HKEX: 9927) to expand battery production capacity for the automaker's Aito brand and extend their partnership into charging services and overseas markets.",
+        "Aito will continue using CATL batteries across its lineup over the long term, reinforcing their existing supply relationship."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "eb00f0a78aefcfe6",
+   "label": "w24",
+   "url": "https://cnevpost.com/2026/04/27/catl-secures-worlds-largest-sodium-ion-battery-order/",
+   "title": "CATL secures world's largest sodium-ion battery order in major tech shift",
+   "published_at": "2026-04-27",
+   "text_sha256": "eb00f0a78aefcfe6049635e8e986a55ec5bcce23ca87e6d85942562295e9e378",
+   "category": "planned",
+   "event_group": "w24",
+   "relations": [
+    {
+     "supplier": "catl",
+     "customer": "hyperstrong",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "The two parties signed a three-year supply agreement for 60 GWh of sodium-ion batteries for energy storage, according to a press release.",
+        "- CATL and HyperStrong signed a three-year, 60 GWh sodium-ion battery order for energy storage."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "catl",
+     "customer": "changan",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2026",
+       "evidence": [
+        "The EV, expected to hit the market in mid-2026, will be equipped with CATL's Naxtra battery.",
+        "In February this year, the company and Changan Automobile jointly unveiled the world's first mass-produced passenger vehicle powered by sodium-ion batteries."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "1c7e7d4c62e3bec8",
+   "label": "w25",
+   "url": "https://cnevpost.com/2026/05/07/catl-strikes-bedrock-chassis-deal-with-turkey-togg/",
+   "title": "CATL strikes Bedrock Chassis deal with Turkey's Togg for 2027 EVs",
+   "published_at": "2026-05-07",
+   "text_sha256": "1c7e7d4c62e3bec82b644dd7ab0176ba61d4a0323fec66450f55053cfee37766",
+   "category": "planned",
+   "event_group": "w25",
+   "relations": [
+    {
+     "supplier": "catl",
+     "customer": "togg",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2027",
+       "evidence": [
+        "CATL subsidiary Contemporary Amperex Intelligence Technology (Shanghai) Limited (CAIT-SH) and Togg will focus on the joint development of three models under the automaker's new B-segment platform, with the first model scheduled for mass production in 2027.",
+        "The world's largest power battery maker announced on Thursday that it has reached an agreement with Turkish automotive brand Togg regarding the Bedrock Chassis.",
+        "- Togg will build three models based on CATL's Bedrock Chassis, with the first slated for mass production in 2027.",
+        "This is the Chinese auto industry's first joint development project to directly supply integrated intelligent chassis hardware to the overseas passenger vehicle market, according to CATL."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "4592f8cac539a323",
+   "label": "w26",
+   "url": "https://cnevpost.com/2025/08/06/leapmotor-supplying-battery-packs-commercial-nev-makers/",
+   "title": "Leapmotor begins supplying battery packs to some commercial NEV makers, report says",
+   "published_at": "2025-08-06",
+   "text_sha256": "4592f8cac539a323b4e5fa05926e1bca9c7170ffd94f0548ed321c474b0082c9",
+   "category": "running",
+   "event_group": "w26",
+   "relations": [
+    {
+     "supplier": "catl",
+     "customer": "leapmotor",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "- Leapmotor's battery cells are still sourced from battery makers including CATL.",
+        "Leapmotor's in-house developed battery packs have also begun external supply, with battery cells sourced from CATL (SHE: 300750) and other battery manufacturers, according to a report by local media outlet 36kr today."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "leap_intl",
+     "customer": "stellantis",
+     "state": "active",
+     "doubt": true,
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Last year, Leapmotor established a joint venture with Stellantis called Leapmotor International, which licensed electronic architecture technology to Stellantis and supply it with components such as headlights and electric drives, according to the report."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "0d384291fdb0e4d5",
+   "label": "w27",
+   "url": "https://cnevpost.com/2026/09/28/gotion-vw-plan-investment-european-battery-chain/",
+   "title": "Gotion, VW plan $3.67 billion investment in European battery supply chain",
+   "published_at": "2026-09-28",
+   "text_sha256": "0d384291fdb0e4d5994129c5bd8dd4abc85375824c54785b41f33566c0079000",
+   "category": "none",
+   "event_group": "gotion-vw",
+   "relations": [],
+   "split": "test"
+  },
+  {
+   "doc_id": "0e577243f0374e15",
+   "label": "w28",
+   "url": "https://cnevpost.com/2026/06/29/china-pushes-battery-makers-pay-suppliers-60-days/",
+   "title": "China pushes battery makers to pay suppliers within 60 days",
+   "published_at": "2026-06-29",
+   "text_sha256": "0e577243f0374e154c01038631cfe9f95c74273c81b11be144742addbb027d55",
+   "category": "none",
+   "event_group": "w28",
+   "relations": [],
+   "split": "test"
+  },
+  {
+   "doc_id": "c7803f66347f56e5",
+   "label": "w29",
+   "url": "https://cnevpost.com/2026/05/13/catl-yutong-deepen-ties-global-commercial-ev-expansion/",
+   "title": "CATL, Yutong deepen ties to accelerate global commercial EV expansion",
+   "published_at": "2026-05-13",
+   "text_sha256": "c7803f66347f56e5a6533321b22da678c719ccdaefc8e87322f719b369f22fdc",
+   "category": "running",
+   "event_group": "w29",
+   "relations": [
+    {
+     "supplier": "catl",
+     "customer": "yutong",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Yutong and CATL have a long-standing relationship, with the bus maker exclusively using CATL batteries for the past 15 years.",
+        "In return, CATL has provided Yutong with support including priority supply and optimal pricing, cementing its position as the automaker's sole battery supplier.",
+        "- CATL and Yutong signed a strategic memo, deepening 15-year exclusive supply ties."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "41023cae9fb145f5",
+   "label": "w31",
+   "url": "https://www.koreaherald.com/article/10644687",
+   "title": "LG ends W3.9tr battery deal with FBPS",
+   "published_at": "2025-12-28",
+   "text_sha256": "41023cae9fb145f589b6aae0db02af828937d1efb4fd3422506e27b2bd41a536",
+   "category": "ended",
+   "event_group": "lges-ford-end",
+   "relations": [
+    {
+     "supplier": "lges",
+     "customer": "fbps",
+     "state": "ended",
+     "events": [
+      {
+       "status": "ended",
+       "date": "2025-12-26",
+       "scope": "whole",
+       "evidence": [
+        "LG Energy Solution has ended its 3.9 trillion won ($2.7 billion) electric vehicle battery deal with the Michigan-based Freudenberg Battery Power System amid a pullback in US electrification initiatives and weakening EV demand.",
+        "The company said in a regulatory filing Friday that the cancellation of the EV battery module supply agreement follows FBPS’s decision to withdraw from its battery business."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lges",
+     "customer": "ford",
+     "state": "ended",
+     "events": [
+      {
+       "status": "ended",
+       "date": "2025-12-17",
+       "scope": "unknown",
+       "evidence": [
+        "With the termination of a 9.6 trillion won EV battery cell contract with Ford Motor Co. on Dec. 17, LG Energy Solution has canceled deals totaling 13.5 trillion won — more than half of its 25.62 trillion won in sales last year."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "cdff9fe2fee5cea7",
+   "label": "w32",
+   "url": "https://www.koreaherald.com/article/10634880",
+   "title": "SK On ends Ford JV to boost solo US capacity",
+   "published_at": "2025-12-11",
+   "text_sha256": "cdff9fe2fee5cea7f85db787a4eba39131fb9e4be5eacd2bf22668eb2ef8e90c",
+   "category": "running",
+   "event_group": "blueoval",
+   "relations": [
+    {
+     "supplier": "sk_on",
+     "customer": "ford",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Despite dissolving the joint venture, SK On stressed that its relationship with Ford will continue.",
+        "The Tennessee plant sits within Ford’s BlueOval City campus, and SK On said it will keep supplying batteries for Ford’s next-generation EVs under existing agreements."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "sk_on",
+     "customer": "hyundai",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "SK On already supplies Hyundai Motor Group and Volkswagen."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "sk_on",
+     "customer": "vw",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "SK On already supplies Hyundai Motor Group and Volkswagen."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "sk_on",
+     "customer": "nissan",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "This year it also secured new long-term contracts with Nissan and US EV startup Slate."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "sk_on",
+     "customer": "slate",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "This year it also secured new long-term contracts with Nissan and US EV startup Slate."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "sk_on",
+     "customer": "flatiron",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "In September, SK On received its first major US ESS order from Flatiron Energy Development to supply lithium iron phosphate cells."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "10089e99140a2209",
+   "label": "w33",
+   "url": "https://www.koreaherald.com/article/3256548",
+   "title": "LG Energy Solution, Ford scrap plan to build battery JV in Turkey",
+   "published_at": "2023-11-11",
+   "text_sha256": "10089e99140a2209b780ab7139738d79ec845061ad30091ed85c7b16cf1f86fc",
+   "category": "running",
+   "event_group": "turkey-plant",
+   "relations": [
+    {
+     "supplier": "lges",
+     "customer": "ford",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "LG Energy Solution said its supply of batteries to Ford will not be affected following the rupture of the Turkish EV battery project."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "41bdcf8bdc001a3c",
+   "label": "w34",
+   "url": "https://www.koreaherald.com/article/2923107",
+   "title": "LG Chem to supply cathode active materials to GM for 8 years",
+   "published_at": "2022-07-27",
+   "text_sha256": "41bdcf8bdc001a3c2a9c97dc6d8cdedc62ab8d936e3324dc6bb43f8bd48defa6",
+   "category": "planned",
+   "event_group": "w34",
+   "relations": [
+    {
+     "supplier": "lgchem",
+     "customer": "gm",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "second half of 2022",
+       "evidence": [
+        "Under the long-term supply agreement, LG Chem will supply cathode materials of nickel, cobalt, manganese and aluminum -- which represent about 40 percent of the cost of a battery cell -- starting the second half of 2022 through 2030.",
+        "South Korean battery material firm LG Chem announced Wednesday plans to supply at least 950,000 tons of cathode active materials used for electric vehicles to General Motors over the next eight years, which would be enough for some 5 million units."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lgchem",
+     "customer": "ultium",
+     "state": "planned",
+     "doubt": true,
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "second half of 2022",
+       "evidence": [
+        "The cathode active materials will go to three battery cell plants of Ultium Cells, a joint venture between GM and LG Energy Solution, across the United States."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "3db7d7d9b1c3ecb5",
+   "label": "w35",
+   "url": "https://www.koreaherald.com/article/3494496",
+   "title": "LG wins $9.5b battery deal to power over 1m Ford electric vans",
+   "published_at": "2024-10-15",
+   "text_sha256": "3db7d7d9b1c3ecb54e5d9a1aef2de3a8e0b2f9cd054b0992ae10028466b0e08c",
+   "category": "planned",
+   "event_group": "w35",
+   "relations": [
+    {
+     "supplier": "lges",
+     "customer": "ford",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "In 2025, the production of batteries for Ford's Mustang Mach-E will move from LG’s plant in Poland to its Michigan facility to capitalize on incentives provided by the US Inflation Reduction Act."
+       ]
+      },
+      {
+       "status": "planned_start",
+       "date": "2026",
+       "evidence": [
+        "LG Energy Solution has landed its biggest deal of the year, partnering with Ford to supply 109 gigawatt-hours of batteries for the automaker's electric commercial vehicles through 2032.",
+        "Announced on Tuesday, this long-term agreement will see LG providing enough battery power for over a million electric commercial vehicles, all manufactured at the company’s plant in Wroclaw, Poland.",
+        "The batteries, expected to be a high-performance ternary pouch type, will be delivered over two periods -- 34 GWh between 2026 and 2030, and another 75 GWh from 2027 to 2032.",
+        "These batteries will primarily power Ford’s next-generation E-Transit, the electric version of its highly successful Transit van, which has dominated the global commercial vehicle market."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lges",
+     "customer": "mercedes",
+     "state": "planned",
+     "doubt": true,
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2028",
+       "evidence": [
+        "Earlier this month, LG announced a 10-year agreement to supply 50.5 GWh of batteries to a Mercedes-Benz affiliate starting in 2028, covering North America and other regions."
+       ]
+      }
+     ]
+    }
+   ],
+   "names": {
+    "LG": "lges"
+   },
+   "split": "tune"
+  },
+  {
+   "doc_id": "93a3523bd203a2fc",
+   "label": "w36",
+   "url": "https://www.koreaherald.com/article/10811934",
+   "title": "Micron locks in auto memory deals with Hyundai Mobis, Harman",
+   "published_at": "2026-07-17",
+   "text_sha256": "93a3523bd203a2fc795870fb8d0ec47e5368180debecadf8293e1fbd9ccc0e28",
+   "category": "planned",
+   "event_group": "w36",
+   "relations": [
+    {
+     "supplier": "micron",
+     "customer": "qualcomm",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "The US memory chip-maker said Thursday it has signed strategic customer agreements with seven automotive technology partners: Qualcomm, Visteon, Harman, Joynext, Denso, Astemo and Hyundai Mobis.",
+        "Micron Technology is doubling down on automotive AI chips, signing multiyear supply agreements with major industry players including Hyundai Mobis, Harman and Qualcomm."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "micron",
+     "customer": "visteon",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "The US memory chip-maker said Thursday it has signed strategic customer agreements with seven automotive technology partners: Qualcomm, Visteon, Harman, Joynext, Denso, Astemo and Hyundai Mobis."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "micron",
+     "customer": "harman",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "The US memory chip-maker said Thursday it has signed strategic customer agreements with seven automotive technology partners: Qualcomm, Visteon, Harman, Joynext, Denso, Astemo and Hyundai Mobis.",
+        "Micron Technology is doubling down on automotive AI chips, signing multiyear supply agreements with major industry players including Hyundai Mobis, Harman and Qualcomm."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "micron",
+     "customer": "joynext",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "The US memory chip-maker said Thursday it has signed strategic customer agreements with seven automotive technology partners: Qualcomm, Visteon, Harman, Joynext, Denso, Astemo and Hyundai Mobis."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "micron",
+     "customer": "denso",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "The US memory chip-maker said Thursday it has signed strategic customer agreements with seven automotive technology partners: Qualcomm, Visteon, Harman, Joynext, Denso, Astemo and Hyundai Mobis."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "micron",
+     "customer": "astemo",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "The US memory chip-maker said Thursday it has signed strategic customer agreements with seven automotive technology partners: Qualcomm, Visteon, Harman, Joynext, Denso, Astemo and Hyundai Mobis."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "micron",
+     "customer": "mobis",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "The US memory chip-maker said Thursday it has signed strategic customer agreements with seven automotive technology partners: Qualcomm, Visteon, Harman, Joynext, Denso, Astemo and Hyundai Mobis.",
+        "Micron Technology is doubling down on automotive AI chips, signing multiyear supply agreements with major industry players including Hyundai Mobis, Harman and Qualcomm."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "88ddfba633ae7b55",
+   "label": "w37",
+   "url": "https://www.koreaherald.com/article/3227883",
+   "title": "LG Energy Solution secures massive battery supply deal for Toyota EVs",
+   "published_at": "2023-10-05",
+   "text_sha256": "88ddfba633ae7b553ea0a3cf8f8e6d2d09e1e583848bbec5c295dadc4d836504",
+   "category": "planned",
+   "event_group": "w37",
+   "relations": [
+    {
+     "supplier": "lges",
+     "customer": "toyota",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2025",
+       "evidence": [
+        "LG Energy Solution and Toyota announced Thursday that they have signed a 10-year supply contract for lithium-ion battery modules to be used in Toyota’s battery electric vehicles assembled in the United States, marking the first collaboration between the Korean battery maker and the Japanese auto giant in the burgeoning EV market.",
+        "LG Energy Solution said it will invest 4 trillion won ($3 billion) in its Michigan plant to set up new production lines for battery cells and modules exclusively made for Toyota EVs with completion expected in 2025, when the contract is set to begin."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lges",
+     "customer": "tmmk",
+     "state": "planned",
+     "doubt": true,
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2025",
+       "evidence": [
+        "According to the announcement, the battery modules, which will consist of high-nickel NCMA (nickel, cobalt, manganese, aluminum) pouch-type cells, will be supplied to Toyota Motor Manufacturing Kentucky to be assembled into battery packs and fitted onto BEVs."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lges",
+     "customer": "vw",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "With this contract, LG Energy Solution now provides batteries to the five biggest automakers in the world: Toyota, Volkswagen, Renault-Nissan, Hyundai Motor Group and General Motors)."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lges",
+     "customer": "renault_nissan",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "With this contract, LG Energy Solution now provides batteries to the five biggest automakers in the world: Toyota, Volkswagen, Renault-Nissan, Hyundai Motor Group and General Motors)."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lges",
+     "customer": "hyundai",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "With this contract, LG Energy Solution now provides batteries to the five biggest automakers in the world: Toyota, Volkswagen, Renault-Nissan, Hyundai Motor Group and General Motors)."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lges",
+     "customer": "gm",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "With this contract, LG Energy Solution now provides batteries to the five biggest automakers in the world: Toyota, Volkswagen, Renault-Nissan, Hyundai Motor Group and General Motors)."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "38fb55254bc0548b",
+   "label": "w38",
+   "url": "https://www.koreaherald.com/article/283",
+   "title": "Halla Climate Control suffers as Hyundai Motor seeks new suppliers",
+   "published_at": "2013-01-02",
+   "text_sha256": "38fb55254bc0548b2ba03f5321a18e7850f67cd26bcf02f0e7d58264b27e15d8",
+   "category": "ended",
+   "event_group": "w38",
+   "relations": [
+    {
+     "supplier": "halla",
+     "customer": "hyundai",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Halla Climate Control, a top manufacturer of automotive air-conditioning and heating systems, has been dealt a blow as its key client Hyundai Motor seeks new suppliers.",
+        "In 2011, trade with Hyundai made up 64.1 percent of Halla’s total sales."
+       ]
+      },
+      {
+       "status": "ended",
+       "scope": "part",
+       "evidence": [
+        "According to industry sources on Wednesday, Hyundai has recently stopped buying climate control products from Halla for the Sonata model produced at its Alabama plant and instead named Japanese auto parts maker Denso as the new supplier.",
+        "Korean auto giant has booted Halla as parts supplier for U.S., Chinese production"
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "halla",
+     "customer": "kia",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "“Considering the climate control system is one of the most competitive areas among global carmakers for their environment-friendly, fuel-efficient cars and the cooperation between carmakers and suppliers is essential, Hyundai Motor and its affiliate Kia Motors are likely to further reduce orders from Halla gradually,” he said.",
+        "When including component contracts with Kia Motors, Halla’s sales dependence on Hyundai Motor Group amounted to 64.1 percent in 2011."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "halla",
+     "customer": "mobis",
+     "state": "uncertain",
+     "events": [
+      {
+       "status": "past_only",
+       "date": "2011",
+       "evidence": [
+        "As of the third quarter of 2011, Halla’s orders from Hyundai Motor and its parts affiliate Hyundai Mobis reached about 1.6 trillion won ($1.5 billion), or 59.9 percent of its total sales."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "denso",
+     "customer": "hyundai",
+     "state": "active",
+     "events": [
+      {
+       "status": "started",
+       "evidence": [
+        "According to industry sources on Wednesday, Hyundai has recently stopped buying climate control products from Halla for the Sonata model produced at its Alabama plant and instead named Japanese auto parts maker Denso as the new supplier."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "doowon",
+     "customer": "hyundai",
+     "state": "active",
+     "events": [
+      {
+       "status": "started",
+       "evidence": [
+        "The Korean auto giant also changed the supplier for its Chinese production to Doowon Climate Control, a Korean parts supplier whose market share stands at 25 percent next to the No. 1 Halla’s 54 percent in terms of 2011 orders."
+       ]
+      },
+      {
+       "status": "past_only",
+       "date": "2011",
+       "evidence": [
+        "For Doowon, the No. 2 player in Korea, trade volume with Hyundai made up 67 percent of its total 2011 sales."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "2fac937cd113075e",
+   "label": "w39",
+   "url": "https://www.koreaherald.com/article/10667903",
+   "title": "Labor standoff halts GM Korea parts supply, crippling service network",
+   "published_at": "2026-02-02",
+   "text_sha256": "2fac937cd113075e0a94bfd6cfa034bf85081e0a4fc0defbaa935f471ac22373",
+   "category": "none",
+   "event_group": "w39",
+   "relations": [],
+   "split": "test"
+  },
+  {
+   "doc_id": "fc8094b15fa3fd4f",
+   "label": "w40",
+   "url": "https://www.koreaherald.com/article/2520832",
+   "title": "Cash-strapped Ssangyong Motor partially solves its parts supply deadlock",
+   "published_at": "2020-12-24",
+   "text_sha256": "fc8094b15fa3fd4f32cab83f5a594e2446427d1913049ec8881de7a4d0286458",
+   "category": "paused",
+   "event_group": "w40",
+   "relations": [
+    {
+     "supplier": "mobis",
+     "customer": "ssangyong",
+     "state": "active",
+     "events": [
+      {
+       "status": "renewed",
+       "date": "2020-12-29",
+       "evidence": [
+        "“Hyundai Mobis has announced that it will start supplying head lamps again, starting Dec. 29,” said an official of the company.",
+        "Hyundai Mobis will resume head lamp supply, while other suppliers prolong boycott"
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lg_hausys",
+     "customer": "ssangyong",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "change": "paused",
+       "evidence": [
+        "LG Hausys said that it will hold further negotiations to decide on whether to resume supply, but others continued the boycott, asking for advance cash payment.",
+        "The list of anxious suppliers included Hyundai Mobis, LG Hausys, S&T Dynamics, BorgWarner Ochang, and Continental Automotive."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "snt",
+     "customer": "ssangyong",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "change": "paused",
+       "evidence": [
+        "The list of anxious suppliers included Hyundai Mobis, LG Hausys, S&T Dynamics, BorgWarner Ochang, and Continental Automotive.",
+        "LG Hausys said that it will hold further negotiations to decide on whether to resume supply, but others continued the boycott, asking for advance cash payment."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "borgwarner_ochang",
+     "customer": "ssangyong",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "change": "paused",
+       "evidence": [
+        "The list of anxious suppliers included Hyundai Mobis, LG Hausys, S&T Dynamics, BorgWarner Ochang, and Continental Automotive.",
+        "LG Hausys said that it will hold further negotiations to decide on whether to resume supply, but others continued the boycott, asking for advance cash payment."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "continental",
+     "customer": "ssangyong",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "change": "paused",
+       "evidence": [
+        "The list of anxious suppliers included Hyundai Mobis, LG Hausys, S&T Dynamics, BorgWarner Ochang, and Continental Automotive.",
+        "LG Hausys said that it will hold further negotiations to decide on whether to resume supply, but others continued the boycott, asking for advance cash payment."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "16d4cedd07159c6b",
+   "label": "w41",
+   "url": "https://electrek.co/2024/06/20/bmw-cancels-2-billion-battery-cell-order-from-northvolt/",
+   "title": "BMW cancels $2 billion battery cell order from Northvolt",
+   "published_at": "2024-06-20",
+   "text_sha256": "16d4cedd07159c6b604f2e6fb628f08bef78bff7667c3fad2d5bb89de67c8dca",
+   "category": "ended",
+   "event_group": "w41",
+   "relations": [
+    {
+     "supplier": "northvolt",
+     "customer": "bmw",
+     "state": "planned",
+     "events": [
+      {
+       "status": "ended",
+       "date": "2024-06-20",
+       "scope": "part",
+       "evidence": [
+        "German automaker BMW said today that it has canceled a €2 billion ($2.15 billion) order for EV battery cells with Northvolt."
+       ]
+      },
+      {
+       "status": "planned_start",
+       "evidence": [
+        "However, Northvolt will still supply the next-gen battery cells that BMW needs for its Vision Neue Klasse EVs."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "samsung_sdi",
+     "customer": "bmw",
+     "state": "planned",
+     "events": [
+      {
+       "status": "planned_start",
+       "evidence": [
+        "Korea’s Samsung SDI will step in to fill the gap created at BMW by the cancellation."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "9f0c05e840b23bd0",
+   "label": "w42",
+   "url": "https://electrek.co/2025/12/11/ford-sk-on-kill-massive-us-battery-joint-venture-split-factories-between-them/",
+   "title": "Ford and SK On kill massive $11.4B US battery joint venture, split factories between them",
+   "published_at": "2025-12-11",
+   "text_sha256": "9f0c05e840b23bd04df5376580cb42b516b625a6de7cd7009d90d0d7542c5b90",
+   "category": "running",
+   "event_group": "blueoval",
+   "relations": [
+    {
+     "supplier": "sk_on",
+     "customer": "ford",
+     "state": "active",
+     "doubt": true,
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "The South Korean battery maker was surprisingly candid about the reasoning, stating that the split allows them to “supply batteries for both electric vehicles and energy storage systems not only to Ford but to a wider range of customers.”"
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "3277c4e3b9c44aaa",
+   "label": "w43",
+   "url": "https://electrek.co/2023/11/13/ford-lges-scrap-plans-massive-ev-battery-cell-plant/",
+   "title": "Ford, LGES scrap plans for massive battery plant due to the ‘current pace of EV adoption’",
+   "published_at": "2023-11-13",
+   "text_sha256": "3277c4e3b9c44aaa990ea7086c1abe7460f315c132ce535a76e1c2501e31d8dd",
+   "category": "running",
+   "event_group": "turkey-plant",
+   "relations": [
+    {
+     "supplier": "lges",
+     "customer": "ford",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "LGES also supplies batteries from its Poland plant for the Ford Mustang Mach-E and E-Transit."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "d01a34dd1482ccf7",
+   "label": "w44",
+   "url": "https://electrek.co/2017/01/26/tesla-model-3-canceled-order-part/",
+   "title": "Exclusive: Tesla’s Model 3 sourcing program proves stringent, supplier SHW stung by $100 million parts cancellation [updated]",
+   "published_at": "2017-01-26",
+   "text_sha256": "d01a34dd1482ccf7ff7da055b52d66c7b18ce2e33576c30593aae9ef7df1924d",
+   "category": "ended",
+   "event_group": "w44",
+   "relations": [
+    {
+     "supplier": "shw",
+     "customer": "tesla",
+     "state": "ended",
+     "events": [
+      {
+       "status": "planned_start",
+       "date": "2016-09",
+       "evidence": [
+        "A source familiar with the order told Electrek that it was indeed Tesla that ordered the parts for the Model 3 program back in September."
+       ]
+      },
+      {
+       "status": "ended",
+       "date": "2017-01",
+       "scope": "unknown",
+       "evidence": [
+        "One of the suppliers fell victim of the strict sourcing program this week after Tesla canceled a large order.",
+        "We are told that Tesla was unsatisfied with the quality of the work and felt it was better to cancel the order.",
+        "German automotive supplier SHW Automotive saw its stock price crash by almost 10% on Tuesday after they announced that “an electric carmaker had canceled a 100 million euro ($107 million) order” for axle-drive pumps that “failed to meet its requirements”, according to the undisclosed customer."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "eef3f3dc28da26b4",
+   "label": "w45",
+   "url": "https://electrek.co/2026/07/28/tesla-sues-cybertruck-supplier-angstrom-tooling/",
+   "title": "Tesla sues Cybertruck supplier amid standoff keeping production hostage",
+   "published_at": "2026-07-28",
+   "text_sha256": "eef3f3dc28da26b415fff8a9677cc80325c9c4ba0a30919bc239fb49fd859c4f",
+   "category": "ending",
+   "event_group": "w45",
+   "relations": [
+    {
+     "supplier": "angstrom",
+     "customer": "tesla",
+     "state": "ending",
+     "events": [
+      {
+       "status": "planned_end",
+       "scope": "unknown",
+       "evidence": [
+        "The supplier, Angstrom Automotive Group, is closing the plant and won’t let Tesla in.",
+        "Angstrom inherited it, and now Angstrom is closing the plant.",
+        "Angstrom’s July 13 notice that Troy was closing came with no cooperation on a plan to get Tesla’s equipment out, according to the complaint."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "anderton",
+     "customer": "tesla",
+     "state": "ending",
+     "doubt": true,
+     "events": [
+      {
+       "status": "planned_end",
+       "scope": "unknown",
+       "evidence": [
+        "Angstrom inherited it, and now Angstrom is closing the plant.",
+        "Tesla’s relationship was with Anderton."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "2b6e02b87628a890",
+   "label": "w46",
+   "url": "https://electrek.co/2025/09/24/kia-plant-halted-after-parts-supplier-strike-disrupts-production/",
+   "title": "Kia plant halted after an parts supplier strike disrupts EV5, Sportage production",
+   "published_at": "2025-09-24",
+   "text_sha256": "2b6e02b87628a89048d8a31f59c04dccc243093d165317f6d1196d2299d5a162",
+   "category": "paused",
+   "event_group": "w46",
+   "relations": [
+    {
+     "supplier": "motras",
+     "customer": "kia",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "date": "2025-09-24",
+       "change": "paused",
+       "evidence": [
+        "According to local reports, a “partial strike” at Motras, a subsidiary of auto parts giant Hyundai Mobis, halted production at the Kia Gwangju Plant in South Korea on Wednesday.",
+        "The strike led to a shortage of electronic module parts, forcing Kia to shut down its Gwangju Plants 1 and 2 for several hours.",
+        "Kia doesn’t expect the strike to last long."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "5c794120e92c1173",
+   "label": "w47",
+   "url": "https://cnevpost.com/2025/12/27/nio-greater-reliance-on-catl-batteries/",
+   "title": "Nio moves toward greater reliance on CATL for batteries, report says",
+   "published_at": "2025-12-27",
+   "text_sha256": "5c794120e92c1173621eb30ad9a24fa95f199a8d1a3bba770814c199d32177f5",
+   "category": "ended",
+   "event_group": "w47",
+   "relations": [
+    {
+     "supplier": "catl",
+     "customer": "nio",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "CATL has been Nio's primary battery supplier since the EV maker's founding in November 2014, serving as its sole supplier for many of its early years.",
+        "For Nio, it has also acted accordingly, proactively increasing its battery supply from CATL, the report noted.",
+        "- Nio has also increased its reliance on CATL's supply for other batteries used in the Nio brand and Onvo."
+       ]
+      },
+      {
+       "status": "started",
+       "date": "2025-07",
+       "product": "85-kWh battery",
+       "evidence": [
+        "For Onvo's 85-kWh long-range battery, Nio has also brought in CATL as a supplier, with the battery maker set to become the primary supplier for this battery, the report said.",
+        "By late July, the Onvo L90 equipped with the 85-kWh battery pack was launched with strong initial sales, with CATL's battery supply alleviating Nio's capacity constraints, the report noted.",
+        "By mid-year, after receiving Nio's request, CATL achieved development and delivery within just five months, the report said."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "findreams",
+     "customer": "nio",
+     "state": "ended",
+     "doubt": true,
+     "events": [
+      {
+       "status": "ended",
+       "scope": "part",
+       "change": "paused",
+       "evidence": [
+        "Nio has halted battery supply cooperation with BYD's (HKEX: 1211, OTCMKTS: BYDDY) FinDreams Battery for its Onvo sub-brand's L60 midsize SUV (sport utility vehicle), as orders are insufficient to sustain multiple suppliers, local media outlet 36Kr reported today citing industry sources.",
+        "- Nio and BYD's FinDreams have suspended their battery supply cooperation as L60 orders are insufficient to support multiple suppliers, according to a local media report."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "calb",
+     "customer": "nio",
+     "state": "active",
+     "doubt": true,
+     "events": [
+      {
+       "status": "ended",
+       "scope": "part",
+       "product": "100-kWh batteries",
+       "evidence": [
+        "At the same time, for the 100-kWh batteries previously supplied partly by CALB (HKEX: 3931) to the Nio main brand, the supplier has now switched to CATL, according to the report."
+       ]
+      },
+      {
+       "status": "active",
+       "evidence": [
+        "Over the past several years, Nio has introduced new battery suppliers including BYD, CALB, and Sunwoda (SHE: 300207) as new battery suppliers.",
+        "CALB was the preferred supplier for Onvo's 85-kWh battery, but numerous challenges arose during the process from cell production to packaging, shaking Nio's confidence in the partnership, according to 36Kr."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "sunwoda",
+     "customer": "nio",
+     "state": "active",
+     "doubt": true,
+     "events": [
+      {
+       "status": "started",
+       "evidence": [
+        "Over the past several years, Nio has introduced new battery suppliers including BYD, CALB, and Sunwoda (SHE: 300207) as new battery suppliers."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "byd",
+     "customer": "nio",
+     "state": "uncertain",
+     "doubt": true,
+     "events": [
+      {
+       "status": "started",
+       "evidence": [
+        "Over the past several years, Nio has introduced new battery suppliers including BYD, CALB, and Sunwoda (SHE: 300207) as new battery suppliers."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "7c9838fc73b54c13",
+   "label": "w48",
+   "url": "https://cnevpost.com/2023/03/14/tesla-not-extending-battery-supply-contract-with-byd-in-europe-report/",
+   "title": "BYD says report that Tesla won't extend battery supply partnership with it untrue",
+   "published_at": "2023-03-14",
+   "text_sha256": "7c9838fc73b54c13ba200de5fc66b5b8d1aac06bda60bfb216e94f3be40de87a",
+   "category": "denied",
+   "event_group": "w48",
+   "relations": [
+    {
+     "supplier": "byd",
+     "customer": "tesla",
+     "state": "contested",
+     "events": [
+      {
+       "status": "started",
+       "date": "2022-08",
+       "evidence": [
+        "On August 10, 2022, Sina Tech cited multiple sources familiar with the matter as saying that BYD's blade battery supplies to Tesla had already begun to be delivered to the latter's plant in Berlin, Germany, the first Tesla Gigafactory to use BYD batteries.",
+        "Tesla first used BYD's 10 GWh batteries last year for its low-end models in Europe, according to the report."
+       ]
+      },
+      {
+       "status": "planned_end",
+       "scope": "unknown",
+       "change": "denied",
+       "evidence": [
+        "Tesla will not continue to use BYD's batteries after its contract with the latter expires, according to a report in a South Korean media outlet yesterday.",
+        "Tesla has decided not to use BYD's batteries due to quality issues arising from a series of fire accidents with the latter's LFP (lithium iron phosphate) batteries, South Korea's Korea Economic Daily said in a report yesterday."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "lges",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Tesla uses LG Energy Solution and CATL in Europe and Panasonic products in North America."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "catl",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Tesla uses LG Energy Solution and CATL in Europe and Panasonic products in North America."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "panasonic",
+     "customer": "tesla",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Tesla uses LG Energy Solution and CATL in Europe and Panasonic products in North America."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "33500e99800c62bf",
+   "label": "w49",
+   "url": "https://cnevpost.com/2024/10/14/supplier-plant-fire-affected-zeekr-7x-parts-supply/",
+   "title": "Supplier plant fire briefly affected 7X parts supply, Zeekr exec says",
+   "published_at": "2024-10-14",
+   "text_sha256": "33500e99800c62bf9617f9af57e2abc248b13f0ffb21a600009d71de45fd9c4b",
+   "category": "none",
+   "event_group": "w49",
+   "relations": [],
+   "split": "tune"
+  },
+  {
+   "doc_id": "dc8eb64ba16cc931",
+   "label": "w50",
+   "url": "https://cnevpost.com/2021/09/02/teslas-shanghai-plant-reportedly-halted-production-for-days-in-aug-due-to-chip-shortage/",
+   "title": "Tesla's Shanghai plant reportedly halted production for days in Aug due to chip shortage",
+   "published_at": "2021-09-02",
+   "text_sha256": "dc8eb64ba16cc931573e4e11afcc5020a2a3fa1b915fac3bc948fd9a992eb7ac",
+   "category": "paused",
+   "event_group": "w50",
+   "relations": [
+    {
+     "supplier": "bosch",
+     "customer": "nio",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Nio blamed the decline in August deliveries on the impact of Covid-19 on its supply chain, saying that the Covid-19 outbreak in Malaysia affected chip production at STMicroelectronics, which is a supplier of Bosch ESP, thus affecting Bosch's supply of ESP to it."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "stm",
+     "customer": "bosch",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "Nio blamed the decline in August deliveries on the impact of Covid-19 on its supply chain, saying that the Covid-19 outbreak in Malaysia affected chip production at STMicroelectronics, which is a supplier of Bosch ESP, thus affecting Bosch's supply of ESP to it."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "nantiao",
+     "customer": "nio",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "change": "paused",
+       "evidence": [
+        "In addition, the sole supplier of A/B pillar interior trim panels for ES6 and EC6, Nanjing Nantiao Quanxing plant, stopped production for some time, affecting supply."
+       ]
+      },
+      {
+       "status": "renewed",
+       "evidence": [
+        "But the supplier has now resumed production."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "2df0d6e855b92558",
+   "label": "w51",
+   "url": "https://www.globenewswire.com/news-release/2019/09/25/1920946/0/en/Eguana-provides-detailed-disclosure-on-2018-Mercedes-Benz-Energy-engagement-and-resulting-contracts.html",
+   "title": "Eguana provides detailed disclosure on 2018 Mercedes Benz Energy engagement and resulting contracts",
+   "published_at": "2019-09-25",
+   "text_sha256": "2df0d6e855b92558abb7f53a8723292e0268fbadd2e2d0ac2218e4085598bb1e",
+   "category": "ended",
+   "event_group": "w51",
+   "relations": [
+    {
+     "supplier": "eguana",
+     "customer": "mbe",
+     "state": "ended",
+     "events": [
+      {
+       "status": "ended",
+       "date": "2018",
+       "scope": "whole",
+       "evidence": [
+        "Accordingly, Eguana and MBE agreed to terminate the Supply Agreement under the following terms:",
+        "CALGARY, Alberta, Sept.",
+        "As a result of the early termination of the MBE Supply Agreement, Eguana did not realize the originally forecasted MBE contract value of $13 Million (January 29, 2018)."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "eguana",
+     "customer": "qcells",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "To date, Eguana has received $637,054 in revenue under the foregoing agreements with additional shipments in transit to both customers as well as having units through various stages of the manufacturing cycle.",
+        "With the assistance of the MBE Endorsement, engineering report, and access to MBE’s sales pipeline, Eguana proceeded to secure a master supply agreement with Hanwha Q Cells and a distribution contract with Australia’s AC Solar Warehouse, for an aggregate amount of $12.6M.",
+        "CALGARY, Alberta, Sept."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "eguana",
+     "customer": "acsolar",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "To date, Eguana has received $637,054 in revenue under the foregoing agreements with additional shipments in transit to both customers as well as having units through various stages of the manufacturing cycle.",
+        "With the assistance of the MBE Endorsement, engineering report, and access to MBE’s sales pipeline, Eguana proceeded to secure a master supply agreement with Hanwha Q Cells and a distribution contract with Australia’s AC Solar Warehouse, for an aggregate amount of $12.6M.",
+        "CALGARY, Alberta, Sept."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "439e090e1f4da710",
+   "label": "w52",
+   "url": "https://www.globenewswire.com/news-release/2024/10/04/2958120/0/en/Daimler-Truck-North-America-and-Hexagon-Purus-end-supply-agreement-for-battery-electric-vocational-vehicles.html",
+   "title": "Daimler Truck North America and Hexagon Purus end supply agreement for battery electric vocational vehicles",
+   "published_at": "2024-10-04",
+   "text_sha256": "439e090e1f4da7106fbc77174e6050103295515ab5e8d44603465ced566e4274",
+   "category": "ended",
+   "event_group": "w52",
+   "relations": [
+    {
+     "supplier": "hexagon",
+     "customer": "dtna",
+     "state": "ended",
+     "events": [
+      {
+       "status": "ended",
+       "date": "2024-10-04",
+       "scope": "whole",
+       "evidence": [
+        "The parties have today mutually agreed to terminate the 2024-2027 supply agreement, and DTNA will reimburse Hexagon Purus for certain costs that the Company has undertaken related to this agreement."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "hexagon",
+     "customer": "hino",
+     "state": "active",
+     "events": [
+      {
+       "status": "active",
+       "evidence": [
+        "It also enables the Company to enhance its focus on the operational execution and scale-up of its long-term agreement for the supply of battery electric trucks to Hino Trucks."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "36d5ec5a49b71292",
+   "label": "w53",
+   "url": "https://www.globenewswire.com/news-release/2019/02/18/1733899/0/en/nemaska-lithium-terminates-fmc-livent-supply-agreement.html",
+   "title": "Nemaska Lithium Terminates FMC (Livent) Supply Agreement",
+   "published_at": "2019-02-18",
+   "text_sha256": "36d5ec5a49b71292b797292da8f6b8c4b04871b7938cbb4d4dbf2e32c0ea1a60",
+   "category": "ended",
+   "event_group": "w53",
+   "relations": [
+    {
+     "supplier": "nemaska",
+     "customer": "livent",
+     "state": "ended",
+     "events": [
+      {
+       "status": "ended",
+       "date": "2019-02-18",
+       "scope": "whole",
+       "evidence": [
+        "QUEBEC CITY, Feb. 18, 2019 (GLOBE NEWSWIRE) -- Nemaska Lithium Inc. (“Nemaska Lithium” or the “Corporation”) (TSX: NMX) (OTCQX: NMKEF) (FRANKFURT: N0T) announces that is has terminated its multi-year supply agreement (the “Supply Agreement”) with Livent Corporation (previously FMC Corporation – hereinafter “Livent”).",
+        "As a result, the Corporation has no choice but to exercise its contractual right to terminate the Supply Agreement."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "feaee1a2e89e7d26",
+   "label": "w54",
+   "url": "https://www.koreaherald.com/article/10977444",
+   "title": "Korea Aerospace wins W234b engine parts deal from Boeing",
+   "published_at": "2026-12-22",
+   "text_sha256": "feaee1a2e89e7d2639f838a09bb68fc65f89e2d4f34ea25f3961b48b92ebcc66",
+   "category": "renewed",
+   "event_group": "w54",
+   "relations": [
+    {
+     "supplier": "kai",
+     "customer": "boeing",
+     "state": "active",
+     "events": [
+      {
+       "status": "renewed",
+       "date": "2026-12-22",
+       "evidence": [
+        "Korea Aerospace Industries Co. (KAI), the country's sole aircraft manufacturer, said Tuesday it has signed a 233.9 billion-won ($175 million) deal to supply engine components to Boeing Co.",
+        "The latest deal extends a previous contract to supply the same components to Boeing for five years through 2027, it said.",
+        "Under the six-year deal, KAI will supply 24 types of critical wing-to-engine attachment components for Boeing's B787 passenger jets through 2033, the company said in a press release."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "7ecd64c54aee431a",
+   "label": "w55",
+   "url": "https://www.globenewswire.com/news-release/2017/10/30/1160206/0/en/hexcel-and-utc-aerospace-systems-extend-existing-contract-through-2030.html",
+   "title": "Hexcel and UTC Aerospace Systems Extend Existing Contract Through 2030",
+   "published_at": "2017-10-30",
+   "text_sha256": "7ecd64c54aee431afd8dd8e0a9c916639b49c87b6d1196511fac1179d4171c0f",
+   "category": "renewed",
+   "event_group": "w55",
+   "relations": [
+    {
+     "supplier": "hexcel",
+     "customer": "utc",
+     "state": "active",
+     "events": [
+      {
+       "status": "renewed",
+       "date": "2017-10-30",
+       "evidence": [
+        "STAMFORD, Conn., Oct. 30, 2017 (GLOBE NEWSWIRE) -- Hexcel Corporation (NYSE:HXL) announced today that its existing contract with UTC Aerospace Systems’ Aerostructures business to supply advanced composites for various commercial aerospace programs has been extended through 2030.",
+        "Hexcel Chairman, CEO and President Nick Stanage said, “The decision to extend our contract solidifies our strong and collaborative business relationship with UTC Aerospace Systems for many more years and underscores our position as a leader in carbon fiber reinforcements in the commercial aerospace industry."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "7c5a93b888db3b8f",
+   "label": "w58",
+   "url": "https://www.macrumors.com/2026/07/06/apple-and-broadcom-extend-deal/",
+   "title": "Apple and Broadcom Extend Chip Supply Deal to 2031",
+   "published_at": "2026-07-06",
+   "text_sha256": "7c5a93b888db3b8fe49a48eadd3c594e81359f38acddb14bdd8061f9e2140a32",
+   "category": "renewed",
+   "event_group": "w58",
+   "relations": [
+    {
+     "supplier": "broadcom",
+     "customer": "apple",
+     "state": "active",
+     "events": [
+      {
+       "status": "renewed",
+       "date": "2026-07-06",
+       "evidence": [
+        "Broadcom has agreed to extend its chip partnership with Apple through 2031, expanding a deal that covers the development and supply of a wide range of custom chips, Reuters reports.",
+        "Today's extension builds on an existing supply relationship between the two companies, which have worked together for years."
+       ]
+      },
+      {
+       "status": "active",
+       "evidence": [
+        "Apple is one of Broadcom's largest customers, believed to account for about 20% of its annual revenue.",
+        "Apple has been steadily bringing chip design in-house, such as with its own C1 and C1X cellular modems, but many of Broadcom's wireless connectivity and radio frequency components remain in use."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "49142d6d4093a03a",
+   "label": "w59",
+   "url": "https://9to5mac.com/2024/01/31/apple-deal-qualcomm-2027-5g-modem/",
+   "title": "Apple extends deal with Qualcomm for 5G modems until 2027",
+   "published_at": "2024-01-31",
+   "text_sha256": "49142d6d4093a03a3256e6aea46c797d9d30712f636c0c34eda38e64fb5557c9",
+   "category": "renewed",
+   "event_group": "w59",
+   "relations": [
+    {
+     "supplier": "qualcomm",
+     "customer": "apple",
+     "state": "active",
+     "events": [
+      {
+       "status": "renewed",
+       "date": "2024-01",
+       "evidence": [
+        "The news was confirmed by Qualcomm CEO Cristiano Amon during the company’s first fiscal quarter 2024 report.",
+        "According to Amon, Qualcomm will continue to license its 5G modems to Apple until March 2027.",
+        "However, as Apple’s plans to build its own modems have been thwarted, it will continue to use Qualcomm’s modems in the iPhone until 2027 at least."
+       ]
+      },
+      {
+       "status": "active",
+       "product": "satellite communication module",
+       "evidence": [
+        "It’s worth noting that Qualcomm is also the supplier of the satellite communication module used by iPhone 14 and iPhone 15 models."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "0c0da8dfe12b819d",
+   "label": "w61",
+   "url": "https://www.globenewswire.com/news-release/2023/01/16/2589229/0/en/Sirona-Biochem-Announces-the-Termination-of-Supply-Agreement-with-Rodan-Fields.html",
+   "title": "Sirona Biochem Announces the Termination of Supply Agreement with Rodan + Fields",
+   "published_at": "2023-01-16",
+   "text_sha256": "0c0da8dfe12b819dfe6a18eecb5a79f7a2a3d637c6164486818e2cbbbe7402c7",
+   "category": "ended",
+   "event_group": "w61",
+   "relations": [
+    {
+     "supplier": "sirona",
+     "customer": "rodan",
+     "state": "ended",
+     "events": [
+      {
+       "status": "ended",
+       "date": "2023-01-16",
+       "scope": "whole",
+       "evidence": [
+        "VANCOUVER, British Columbia, Jan. 16, 2023 (GLOBE NEWSWIRE) -- Sirona Biochem Corp. (TSX-V: SBM) (FSE: ZSB) (OTC: SRBCF) (“Sirona”) announces the termination of the Rodan + Fields (R+F) agreement for supply and use of TFC-1067 in commercial formulations."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "test"
+  },
+  {
+   "doc_id": "714a43faae85fb1c",
+   "label": "w62",
+   "url": "https://www.globenewswire.com/news-release/2019/10/08/1926450/0/en/Aleafia-Health-Announces-Termination-of-Supply-Agreement-With-Aphria-Inc.html",
+   "title": "Aleafia Health Announces Termination of Supply Agreement With Aphria Inc.",
+   "published_at": "2019-10-08",
+   "text_sha256": "714a43faae85fb1cc3c7e1680396ec27cb6e2496425524d9994b691c14f72348",
+   "category": "ended",
+   "event_group": "w62",
+   "relations": [
+    {
+     "supplier": "aphria",
+     "customer": "emblem",
+     "state": "ended",
+     "events": [
+      {
+       "status": "ended",
+       "date": "2019-10-07",
+       "scope": "whole",
+       "evidence": [
+        "TORONTO, Oct.  08, 2019  (GLOBE NEWSWIRE) -- Aleafia Health Inc. (TSX: ALEF, OTC: ALEAF, FRA: ARAH) (“Aleafia Health” or the “Company”) announces that it has provided Aphria Inc. (TSX: APHA, NYSE: APHA) (“Aphria”) with a formal notice of the termination, effective October 7, 2019, of the wholesale cannabis supply agreement (the “Supply Agreement”) dated September 11, 2018 between Aphria and Emblem Corp. (“Emblem”), a wholly-owned subsidiary of the Company, providing for the provision by Aphria of up to 175,000 kg equivalents of cannabis products over an initial five-year term, commencing May 1, 2019.",
+        "Following Aphria’s failure to meet its supply obligations under the Supply Agreement, Emblem has exercised its contractual right to terminate the Supply Agreement in accordance with its terms."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  },
+  {
+   "doc_id": "8fe622acabac5e50",
+   "label": "w63",
+   "url": "https://www.globenewswire.com/news-release/2021/10/25/2320240/0/en/CVG-Announces-Notice-of-Intention-to-Terminate-Agreement-with-Volvo.html",
+   "title": "CVG Announces Notice of Intention to Terminate Agreement with Volvo",
+   "published_at": "2021-10-25",
+   "text_sha256": "8fe622acabac5e507a170056bb0489e44f3187c272ef00067348a177be9fae2a",
+   "category": "ending",
+   "event_group": "w63",
+   "relations": [
+    {
+     "supplier": "cvg",
+     "customer": "volvo_group",
+     "state": "ending",
+     "events": [
+      {
+       "status": "planned_end",
+       "date": "2022-10-25",
+       "scope": "whole",
+       "evidence": [
+        "NEW ALBANY, Ohio, Oct.  25, 2021  (GLOBE NEWSWIRE) -- CVG (NASDAQ: CVGI) announced today that they provided notice on October 25, 2021 to the Volvo Group (“Volvo”) of CVG’s intention to terminate its agreement with Volvo, with such termination to become effective twelve months from the date of notice, absent the parties reaching mutually agreeable terms upon which to continue their relationship."
+       ]
+      }
+     ]
+    }
+   ],
+   "names": {
+    "Volvo": "volvo_group"
+   },
+   "split": "test"
+  },
+  {
+   "doc_id": "bdbc25662d3ce384",
+   "label": "w64",
+   "url": "https://www.globenewswire.com/news-release/2026/12/17/3424102/0/en/cosciens-announces-renewal-of-significant-supply-and-distribution-agreement.html",
+   "title": "COSCIENS ANNOUNCES RENEWAL OF SIGNIFICANT SUPPLY AND DISTRIBUTION AGREEMENT",
+   "published_at": "2026-12-17",
+   "text_sha256": "bdbc25662d3ce384dca66f51de1f2b7e67eda8ec7a647e75bb80946f12c4b3e2",
+   "category": "none",
+   "event_group": "w64",
+   "relations": [],
+   "split": "test"
+  },
+  {
+   "doc_id": "8237adc89c31c376",
+   "label": "w65",
+   "url": "https://www.globenewswire.com/news-release/2019/05/16/1826413/0/en/purecircle-and-merisant-renew-stevia-supply-agreement.html",
+   "title": "PureCircle and Merisant Renew Stevia Supply Agreement",
+   "published_at": "2019-05-16",
+   "text_sha256": "8237adc89c31c376eac13c2eea6af8100178c57277b9f4bc97e45509210c7c2c",
+   "category": "renewed",
+   "event_group": "w65",
+   "relations": [
+    {
+     "supplier": "purecircle",
+     "customer": "merisant",
+     "state": "active",
+     "events": [
+      {
+       "status": "renewed",
+       "date": "2019-05-16",
+       "evidence": [
+        "Chicago, Illinois, May  16, 2019  (GLOBE NEWSWIRE) -- PureCircle (LSE: PURE), the world’s leading producer and innovator of stevia sweeteners, has entered into a new stevia supply agreement with Merisant, one of the world’s leading producers of low- and zero-calorie tabletop sweeteners for consumers.",
+        "This new agreement focuses on the supply to Merisant of PureCircle’s next generation stevia sweetener ingredients like Reb M.  PureCircle announced last year that it significantly increased its capacity to supply Reb M to consumer product companies."
+       ]
+      },
+      {
+       "status": "active",
+       "evidence": [
+        "Merisant has been a partner and customer of PureCircle for the last ten years.",
+        "Both PureVia and Whole Earth use PureCircle’s next generation stevia."
+       ]
+      }
+     ]
+    }
+   ],
+   "split": "tune"
+  }
+ ]
+}

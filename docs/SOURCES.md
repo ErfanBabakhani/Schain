@@ -44,3 +44,16 @@ publication makes an event "announced".
 
 No outside method. Own rules: columns are never guessed; a number like `1.234,5`, which can be
 read in two ways, is not read; `product_elsewhere_share` is an upper limit for replacement.
+
+## Labels and scores (`docs/ANNOTATION_GUIDE.md`, `schain/validation/labelled.py`, `examples/labels/`)
+
+| Part | Source | Use here |
+|---|---|---|
+| Name grouping score | Bagga and Baldwin 1998, B-cubed | over the names a run used for labelled companies |
+| Documents | 60 public articles and company releases, 2013 to 2026, from Electrek, CnEVPost, The Korea Herald, GlobeNewswire, MacRumors, 9to5Mac | only address, text hash and the sentences that prove a label are stored |
+
+Own rules: entities, relations, events and evidence are matched separately; relations marked as
+doubtful while labelling are left out in both directions; intervals are drawn over event groups,
+so two reports of one event never count as two independent cases; "uncertain" and "contested"
+answers lower the coverage and are reported beside the accuracy. The labels are provisional
+until a person has checked them.

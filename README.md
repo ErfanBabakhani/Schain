@@ -83,6 +83,7 @@ python -m schain analyze --table orders.xlsx   # concentration and disruption of
 python -m schain grain                        # weekly graphs of U.S. grain exports
 python -m schain validate                     # overlap with an external supplier dataset
 python -m schain evaluate --gold gold.json    # precision/recall against a labelled set
+python -m schain evaluate --gold examples/labels/labels.json --split tune   # 60 hand-labelled documents
 ```
 
 ## Running on a GPU server

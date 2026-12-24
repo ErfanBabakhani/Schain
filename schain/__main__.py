@@ -184,6 +184,8 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate = subparsers.add_parser("evaluate", help="score directed triples against a held-out gold set")
     evaluate.add_argument("--config", type=Path, default=Path("config/ingest.yaml"))
     evaluate.add_argument("--gold", required=True, type=Path)
+    evaluate.add_argument("--split", choices=("tune", "test"), default=None,
+                          help="part of a label file (docs/ANNOTATION_GUIDE.md); default: all of it")
     evaluate.add_argument("--output", type=Path, default=None)
     return parser
 
@@ -291,7 +293,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     config = load_config(args.config)
     if args.mode == "evaluate":
         from .validation.gold import evaluate_file
-        report = evaluate_file(args.gold, storage_path(config, "extracted_facts"))
+        facts_path = storage_path(config, "extracted_facts")
+        if "entities" in json.loads(args.gold.read_text(encoding="utf-8")):
+            from .validation.labelled import evaluate_labels_file
+            report = evaluate_labels_file(
+                args.gold, facts_path, storage_path(config, "edge_support"), split=args.split)
+        else:
+            report = evaluate_file(args.gold, facts_path)
         payload = json.dumps(report, indent=2, allow_nan=False)
         if args.output:
             from .checkpoint import atomic_write_json
