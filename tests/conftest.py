@@ -117,7 +117,8 @@ class StubLLM(LLMInterface):
 
             ids = re.findall(r'"candidate_fact_id":\s*"([^"]+)"', prompt)
             return json.dumps(
-                {"results": [{"candidate_fact_id": cid, "decision": "supports"} for cid in ids]}
+                {"results": [{"candidate_fact_id": cid, "decision": "supports", "status": "active",
+                              "scope": "relation"} for cid in ids]}
             )
         if "repairing one ontology-invalid" in lowered:
             # Inspect only the Evidence field, not the allowed-pattern list.

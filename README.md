@@ -69,6 +69,7 @@ Google Colab. Resume is the default: rerun the same command to continue.
 | `--restart` | clear this experiment's checkpoints and generated data, then start fresh (Neo4j is never touched) |
 | `--max-tier N` · `--max-documents N` | override depth or the per-run ceiling of web documents (expand, hybrid) |
 | `--seed NAME` | explicit seed override, repeatable (expand); the company to start from (hybrid) |
+| `--document-date YYYY-MM-DD` | date of the documents, for files that do not state one themselves (ingest, hybrid) |
 | `--allow-name NAME` · `--search-private-names` | also search one company, or every company, known only from your documents (hybrid) |
 | `--log-level DEBUG` | more detail per step |
 

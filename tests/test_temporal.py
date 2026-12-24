@@ -1,4 +1,5 @@
 """Supply relations over time: dates, statuses and the state rules (DYNAMIC design)."""
+import random
 from datetime import date
 
 import pandas as pd
@@ -7,8 +8,8 @@ import pytest
 from schain.kg.facts import FACT_COLUMNS
 from schain.kg.support import aggregate_edge_support, frontier_supplier_records
 from schain.kg.temporal import (
-    UNCERTAIN, as_of_date, clean_status, format_period, parse_event_date, publication_date,
-    publication_date_in_text, settle_status, supply_state,
+    UNCERTAIN, as_of_date, clean_status, event_date_in_sentence, format_period, parse_event_date,
+    publication_date, publication_date_in_text, settle_status, supply_state,
 )
 
 TODAY = date(2026, 12, 24)
@@ -222,9 +223,9 @@ def test_sources_that_disagree_after_the_ending():
     ended = said("ended", "2024-01-10", "2023")
     one = supply_state([ended, said("active", "2024-06-01", doc="d2")], TODAY)
     assert (one["supply_state"], one["needs_review"]) == ("contested", True)
-    # Two separate later sources outweigh the ending; two sentences of one do not.
+    # However many pages repeat "A supplies B", none of them says that supply started again.
     assert state_of(ended, said("active", "2024-06-01", doc="d2"),
-                    said("active", "2025-06-01", doc="d3")) == "active"
+                    said("active", "2025-06-01", doc="d3")) == "contested"
     assert state_of(ended, said("active", "2024-06-01", doc="d2"),
                     said("active", "2024-06-01", doc="d2")) == "contested"
 
@@ -294,3 +295,113 @@ def test_expandable_states_are_configurable():
 def test_other_relations_have_no_supply_state():
     support = edge_support({"relation": "owns"})
     assert support.iloc[0].supply_state is None
+
+
+# --- a relation that ends and starts again -------------------------------------------
+
+LIFE = [
+    said("started", "2023-01-10", "2023-01-10", doc="1"),
+    said("ended", "2024-06-10", "2024-06-10", doc="2"),
+    said("planned_start", "2024-10-10", "January 2025", doc="3"),
+    said("active", "2025-02-10", doc="4"),
+    said("planned_end", "2025-04-10", "December 2025", doc="5"),
+    said("ended", "2026-02-10", "2026-02-10", doc="6"),
+]
+
+
+@pytest.mark.parametrize("day, expected", [
+    ("2023-02-01", "active"), ("2024-07-01", "ended"), ("2024-11-01", "planned"),
+    ("2025-03-01", "active"), ("2025-05-01", "ending"), ("2026-01-15", "uncertain"),
+    ("2026-03-01", "ended"),
+])
+def test_every_period_of_a_relation_follows_the_same_rules(day, expected):
+    assert state_of(*LIFE, as_of=date.fromisoformat(day)) == expected
+
+
+def test_a_plan_to_end_counts_after_a_restart_too():
+    rows = [
+        said("ended", "2023-01-10", "2023-01-05", doc="1"),
+        said("started", "2024-01-10", "2024-01-05", doc="2"),
+        said("planned_end", "2024-06-10", "December 2024", doc="3"),
+    ]
+    assert state_of(*rows, as_of=date(2024, 7, 1)) == "ending"
+    assert state_of(*rows, as_of=date(2025, 7, 1)) == "uncertain"
+
+
+def test_a_renewal_that_takes_effect_later_is_not_supply_yet():
+    rows = [
+        said("ended", "2023-06-10", "2023-06-01", doc="1"),
+        said("renewed", "2024-02-01", "January 2026", doc="2"),
+    ]
+    assert state_of(*rows, as_of=date(2024, 6, 1)) == "planned"
+    # Without an ending in between, supply simply goes on.
+    assert state_of(rows[1], as_of=date(2024, 6, 1)) == "active"
+
+
+def test_two_reports_of_the_same_day_that_disagree_are_contested():
+    assert state_of(said("ended", "2024-05-01", "2024-05-01", doc="1"),
+                    said("active", "2024-05-01", doc="2")) == "contested"
+
+
+def test_a_past_period_closes_a_relation_only_when_nobody_reports_supply():
+    past = said("past_only", "2024-05-01", "2020", doc="1")
+    alone = supply_state([past], TODAY)
+    assert (alone["supply_state"], alone["needs_review"]) == ("ended", True)
+    both = supply_state([said("active", "2023-05-01", doc="2"), past], TODAY)
+    assert both["supply_state"] == "active"
+    undated = supply_state([said("active", "2023-05-01", doc="2"),
+                            said("past_only", "2024-05-01", doc="1")], TODAY)
+    assert (undated["supply_state"], undated["needs_review"]) == ("active", True)
+
+
+def test_an_ending_of_unknown_scope_does_not_close_the_relation():
+    ending = said("ended", "2024-05-01", "2024-04-01", doc="1", scope="unknown")
+    with_supply = supply_state([said("active", "2023-05-01", doc="2"), ending], TODAY)
+    assert (with_supply["supply_state"], with_supply["needs_review"]) == ("active", True)
+    assert state_of(ending) == "uncertain"
+
+
+def test_the_order_of_the_facts_never_changes_the_result():
+    pick = random.Random(1)
+    statuses = ["active", "started", "renewed", "planned_start", "planned_end",
+                "ended", "past_only", "uncertain"]
+    days = ["2023-01-01", "2023-06-01", "2024-01-01", "2024-06-01", "2025-01-01"]
+    for _ in range(1500):
+        rows = [
+            said(pick.choice(statuses), pick.choice([*days, None]), pick.choice([*days, None, None]),
+                 doc=str(pick.randint(1, 4)), scope=pick.choice(["relation", "part", "unknown"]))
+            for _ in range(pick.randint(2, 5))
+        ]
+        expected = supply_state(rows, date(2025, 3, 1))
+        for _ in range(4):
+            pick.shuffle(rows)
+            assert supply_state(rows, date(2025, 3, 1)) == expected, rows
+
+
+# --- dates come from the sentence about the event --------------------------------------
+
+@pytest.mark.parametrize("extracted, judged, expected", [
+    ("20 June 2025", "20 June 2025", "20 June 2025"),
+    # Another event's date, an invented day, and the same mistake made by both models.
+    ("15 March 2024", "20 June 2025", "20 June 2025"),
+    ("21 June 2025", None, None),
+    ("15 March 2024", "15 March 2024", None),
+    ("June 2025", "20 June 2025", "20 June 2025"),
+    (None, None, None),
+])
+def test_a_date_counts_only_when_the_sentence_states_it(extracted, judged, expected):
+    sentence = "The agreement ended on 20 June 2025."
+    assert event_date_in_sentence((extracted, judged), sentence)[0] == expected
+
+
+def test_two_dates_of_one_sentence_are_not_chosen_between():
+    sentence = "Supply began in March 2020 and ended in June 2025."
+    assert event_date_in_sentence(("March 2020", "June 2025"), sentence) == (None, None)
+
+
+def test_a_relative_date_needs_the_words_and_the_publication_day():
+    published = date(2024, 5, 10)
+    sentence = "Supply will end next month."
+    assert event_date_in_sentence(("next month", None), sentence, published)[1] == (
+        date(2024, 6, 1), date(2024, 6, 30))
+    assert event_date_in_sentence(("last month", None), sentence, published) == (None, None)

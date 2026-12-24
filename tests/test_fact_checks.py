@@ -1,0 +1,191 @@
+"""Checks that decide whether a name, a sentence or a date may support a fact."""
+
+import json
+
+import pandas as pd
+import pytest
+
+from schain import state
+from schain.config import load_config, storage_path
+from schain.documents import load_document, make_document
+from schain.kg.entity_types import company_type_hint
+from schain.kg.resolve import MAX_KNOWN_CANDIDATES, _likely_known
+from schain.kg.temporal import publication_date_in_text
+from schain.kg.validate import _sentence_around, _surface_present, is_generic_company_phrase
+from schain.llm.adjudication import adjudicate_supply_direction, company_meant
+from schain.pipeline import process_document
+
+from .conftest import REPO_ROOT, StubLLM
+
+
+@pytest.mark.parametrize("name", [
+    "Germany", "China", "the Netherlands", "U.S.", "US", "USA", "UK", "South Korea", "Europe",
+])
+def test_a_country_is_not_a_company(name):
+    assert company_type_hint(name) == (None, "country_not_company")
+
+
+@pytest.mark.parametrize("name", [
+    "China Mobile", "Air France", "Canada Inc", "Bank of America", "US Steel", "Korea Zinc",
+    "Jordan Ltd", "Turkey Point Energy",
+])
+def test_a_company_named_after_a_country_stays_a_company(name):
+    assert company_type_hint(name)[1] != "country_not_company"
+
+
+@pytest.mark.parametrize("name, generic", [
+    ("global company", True), ("the company", True), ("Chinese OEM", True),
+    ("major supplier", True), ("BMW suppliers", True), ("battery manufacturers", True),
+    ("Acme Suppliers", False), ("Supplier Holdings Inc", False), ("BMW", False),
+    ("The Boring Company", False), ("Ford Motor Company", False), ("National Steel Company", False), ("", False),
+])
+def test_only_descriptions_are_generic(name, generic):
+    assert is_generic_company_phrase(name) is generic
+
+
+def test_a_name_is_found_only_as_whole_words():
+    assert _surface_present("Samsung SDI supplies BMW.", ["BMW"])
+    assert not _surface_present("Samsung SDI supplies BMW.", ["Sam"])
+
+
+def test_a_repeated_sentence_is_read_where_the_names_are():
+    quote = "It supplies the cells."
+    sentences = ["Weather was fine.", quote, "Nothing else.", "Filler.", "More filler.", "Still more.",
+                 "CATL runs a plant for BMW.", quote]
+    assert "CATL" in _sentence_around(quote, sentences, ["CATL", "BMW"])[1]
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Supplier file. Date: 15 January 2023. CATL supplies BMW.", "2023-01-15"),
+    ("Supplier file. Delivery date: 15 January 2023.", None),
+])
+def test_a_date_label_inside_a_line_is_read(text, expected):
+    assert publication_date_in_text(text) == expected
+
+
+def test_a_given_date_is_used_only_when_the_file_states_none(tmp_path):
+    dated, undated = tmp_path / "a.txt", tmp_path / "b.txt"
+    dated.write_text("Date: 15 January 2023\nCATL supplies BMW.", encoding="utf-8")
+    undated.write_text("CATL supplies BMW.", encoding="utf-8")
+    assert load_document(dated, default_date="2024-02-01")["published_at"] == "2023-01-15"
+    assert load_document(undated, default_date="2024-02-01")["published_at"] == "2024-02-01"
+    assert load_document(undated)["published_at"] is None
+
+
+def test_a_large_graph_still_offers_the_names_that_are_alike():
+    known = [f"Unrelated {index} Works" for index in range(MAX_KNOWN_CANDIDATES + 50)]
+    known += ["Contemporary Amperex Technology Co. Limited", "Robert Bosch GmbH"]
+    offered = _likely_known(["CATL", "Bosch"], known, MAX_KNOWN_CANDIDATES)
+    assert {"Contemporary Amperex Technology Co. Limited", "Robert Bosch GmbH"} <= set(offered)
+    assert len(offered) <= MAX_KNOWN_CANDIDATES
+    assert _likely_known(["CATL"], ["Zeta"], MAX_KNOWN_CANDIDATES) == ["Zeta"]
+
+
+class Answering(StubLLM):
+    def __init__(self, reply):
+        super().__init__()
+        self.reply = reply
+
+    def _answer(self, prompt):
+        self.prompts.append(prompt)
+        return json.dumps(self.reply)
+
+
+def storage(tmp_path):
+    return {"storage": {"state_db": str(tmp_path / "state.sqlite")}}
+
+
+def test_texts_that_differ_only_at_the_end_are_judged_separately(tmp_path):
+    llm = Answering({"supported": True, "supplier": "A", "customer": "B", "status": "resolved"})
+    for ending in ("one", "two", "two"):
+        adjudicate_supply_direction(llm, storage(tmp_path), subject="A", obj="B",
+                                    evidence="x" * 600 + ending, context="")
+    assert len(llm.prompts) == 2
+
+
+PASSAGE = "ABC owns the Leipzig plant. This plant also supplied Ford."
+
+
+@pytest.mark.parametrize("reply, expected", [
+    ({"company": "ABC", "quote": "ABC owns the Leipzig plant"}, "ABC"),
+    ({"company": "unknown", "quote": ""}, None),
+    ({"company": "XYZ", "quote": "XYZ runs the plant"}, None),
+])
+def test_who_is_meant_needs_a_quote_from_the_text(tmp_path, reply, expected):
+    assert company_meant(Answering(reply), storage(tmp_path), "This plant also supplied Ford.",
+                         PASSAGE, "supplier") == expected
+
+
+# --- the same checks inside a whole document run ------------------------------------------
+
+class Reading(StubLLM):
+    """Extracts one given relation; every other question gets the reply it is set up with."""
+
+    def __init__(self, supplier, customer, sentence, meant=None):
+        super().__init__(
+            extraction=json.dumps({
+                "nodes": [{"id": "0", "label": "Company", "properties": {"name": supplier}},
+                          {"id": "1", "label": "Company", "properties": {"name": customer}}],
+                "relationships": [{"type": "suppliesTo", "start_node_id": "0", "end_node_id": "1",
+                                   "properties": {"evidence": sentence, "status": "active"}}]}),
+            disambiguation=json.dumps({"groups": [[supplier], [customer]]}))
+        self.pair, self.meant = (supplier, customer), meant
+
+    def _answer(self, prompt):
+        if "Marked sentence:" in prompt:
+            self.prompts.append(prompt)
+            return json.dumps(self.meant)
+        if "Proposed subject" in prompt:
+            return json.dumps({"supported": True, "status": "resolved",
+                               "supplier": self.pair[0], "customer": self.pair[1]})
+        return super()._answer(prompt)
+
+
+@pytest.fixture
+def read(ingest_config, ontology):
+    connection = state.connect(storage_path(ingest_config, "state_db"))
+
+    def read(text, llm):
+        process_document(make_document(text), ingest_config, connection, llm, ontology)
+        frames = [storage_path(ingest_config, name) for name in ("extracted_facts", "rejected_facts")]
+        return [pd.read_parquet(path) if path.exists() else pd.DataFrame() for path in frames]
+
+    yield read
+    connection.close()
+
+
+def test_a_country_cannot_become_a_supplier(read):
+    sentence = "Germany supplies engine parts to BMW."
+    accepted, rejected = read(sentence, Reading("Germany", "BMW", sentence))
+    assert accepted.empty
+    assert "country_not_company" in rejected.iloc[0]["rejection_reason"]
+
+
+MARKED = "This plant also supplies engine parts to Ford."
+ABOUT = f"ABC owns the plant in Leipzig. {MARKED}"
+MEANT = {"company": "ABC", "quote": "ABC owns the plant"}
+
+
+@pytest.mark.parametrize("enabled, supplier, meant, kept", [
+    (False, "XYZ", MEANT, True),
+    (True, "ABC", MEANT, True),
+    (True, "XYZ", MEANT, False),
+    (True, "ABC", {"company": "unknown", "quote": ""}, False),
+])
+def test_a_sentence_without_the_name_can_be_checked(read, ingest_config, enabled, supplier, meant, kept):
+    ingest_config["validation"]["evidence"]["resolve_unnamed_actor"] = enabled
+    llm = Reading(supplier, "Ford", MARKED, meant)
+    accepted, rejected = read(f"XYZ sells software. {ABOUT}", llm)
+    assert len(accepted) == int(kept), rejected.rejection_reason.tolist()
+    if not kept:
+        assert rejected.iloc[0]["rejection_reason"] == "actor_not_identified:subject"
+    # Asked only when switched on, and never told which company we proposed.
+    asked = [prompt for prompt in llm.prompts if "Marked sentence:" in prompt]
+    assert len(asked) == int(enabled)
+    assert all("Proposed" not in prompt for prompt in asked)
+
+
+def test_the_unnamed_actor_question_is_off_by_default():
+    config = load_config(REPO_ROOT / "config/ingest.yaml")
+    assert config["validation"]["evidence"]["resolve_unnamed_actor"] is False
+    assert config["validation"]["ontology"]["repair_invalid_relation"] is False

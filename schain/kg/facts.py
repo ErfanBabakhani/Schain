@@ -22,7 +22,7 @@ import pandas as pd
 from ..checkpoint import atomic_write_parquet
 from neo4j_graphrag.components.types import Neo4jGraph
 
-from .temporal import clean_status, text_of
+from .temporal import read_status, text_of
 
 logger = logging.getLogger(__name__)
 
@@ -201,7 +201,7 @@ def graph_to_facts(
         evidence = properties.get("evidence", "")
         chunk_index = chunk_index_of(relationship.start_node_id, chunk_index_by_id)
         event = {
-            "extracted_status": clean_status(properties.get("status")),
+            "extracted_status": read_status(properties.get("status")),
             "event_phrase": str(properties.get("event_phrase") or "").strip() or None,
             "event_date": str(properties.get("event_date") or "").strip() or None,
         } if relationship.type == "suppliesTo" else {}

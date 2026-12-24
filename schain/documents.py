@@ -186,8 +186,12 @@ def load_document(
     path: Path,
     source_url: Optional[str] = None,
     title: Optional[str] = None,
+    default_date: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Build the normalized document record for one input file."""
+    """Build the normalized document record for one input file.
+
+    ``default_date`` (ISO day) is used when the file states no date of its own.
+    """
     path = Path(path)
     text = read_document_text(path)
     record = make_document(
@@ -195,7 +199,7 @@ def load_document(
         source_url=source_url,
         title=title or path.stem,
         source_path=str(path),
-        published_at=publication_date_in_text(text),
+        published_at=publication_date_in_text(text) or default_date,
     )
     logger.info(
         "loaded document %s (%s, %d chars)", record["doc_id"], path.name, record["char_count"]

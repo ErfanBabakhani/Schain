@@ -59,7 +59,9 @@ def _snapshot(checkpoint_manager, connection, reason: str) -> None:
         checkpoint_manager.maybe_snapshot(connection, reason=reason)
 
 
-def _load_input(path: Path, audit, summary: dict[str, Any]) -> Optional[dict[str, Any]]:
+def _load_input(
+    path: Path, audit, summary: dict[str, Any], default_date: Optional[str] = None,
+) -> Optional[dict[str, Any]]:
     if audit is not None:
         audit.emit(
             "input_file_discovered",
@@ -68,7 +70,7 @@ def _load_input(path: Path, audit, summary: dict[str, Any]) -> Optional[dict[str
             filename=path.name,
         )
     try:
-        return load_document(path)
+        return load_document(path, default_date=default_date)
     except (ValueError, OSError) as error:
         logger.error("could not read %s: %s", path, error)
         summary["documents_failed"] += 1
@@ -177,7 +179,7 @@ def run_ingest(
     summary = _new_summary(target, len(files))
     audit = config.get("_audit_trace")
     for path in files:
-        document = _load_input(path, audit, summary)
+        document = _load_input(path, audit, summary, ingest_config.get("document_date"))
         if document is None:
             continue
         document_summary = _run_document(

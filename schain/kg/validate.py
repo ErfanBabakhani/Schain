@@ -31,7 +31,10 @@ from .relation_evidence import (
     load_relation_evidence,
     render_relation_policy,
 )
-from .temporal import CLOSED, UNCERTAIN, clean_status, parse_event_date, settle_status, text_of
+from .temporal import (
+    CLOSED, UNCERTAIN, contains_name, event_date_in_sentence, parse_event_date, read_status,
+    settle_status, text_of,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -174,74 +177,40 @@ def ontology_patterns(ontology: dict[str, Any]) -> set[tuple[str, str, str]]:
     return patterns
 
 
-# Lightweight generic-category phrases that must not become Company entities.
-_GENERIC_COMPANY_EXACT = frozenset({
-    "suppliers", "manufacturers", "vendors", "partners", "customers",
-    "companies", "firms", "providers", "contractors",
-    "oem", "oems", "automaker", "automakers", "chinese oem",
-    "industry partner", "industry partners",
-    "auto supplier", "major supplier", "battery supplier",
-    "japanese supplier", "component manufacturer", "component supplier",
-    "raw material supplier", "parts supplier", "key supplier",
-})
-_GENERIC_COMPANY_SUFFIXES = (
-    " suppliers", " manufacturers", " vendors", " providers",
-    " partners", " companies", " firms", " automakers",
-    " supplier", " manufacturer", " vendor", " provider",
-)
-_GENERIC_COMPANY_PHRASES = (
-    "chip suppliers", "battery suppliers", "component suppliers",
-    "automotive suppliers", "semiconductor suppliers", "material suppliers",
-    "raw material suppliers", "parts suppliers", "tier 1 suppliers",
-    "tier one suppliers", "oem suppliers", "chinese oem",
-    "auto supplier", "major supplier", "battery supplier",
-    "japanese supplier", "component manufacturer",
-)
-
-# Legal / corporate tokens that indicate a real named organization.
-_ORG_MARKERS = (
-    "inc", "ltd", "llc", "corp", "corporation", "company", "co", "ag", "gmbh",
-    "plc", "sa", "nv", "group", "holdings", "technologies", "systems",
-)
+# Category phrases that must not become Company entities: a word for a kind of company,
+# described only by words from the second list ("major supplier", "global company").
+_COMPANY_NOUNS = frozenset(
+    "supplier suppliers manufacturer manufacturers vendor vendors provider providers partner "
+    "partners company companies firm firms automaker automakers carmaker carmakers maker makers "
+    "producer producers contractor contractors customer customers oem oems".split())
+_CATEGORY_WORDS = frozenset(
+    "the this that these those a an its their our some several many various other another "
+    "global international multinational worldwide foreign local domestic regional national "
+    "major leading large larger largest small big key main top new existing former current "
+    "specialist specialized specialised unnamed undisclosed independent third-party single "
+    "auto automotive car vehicle ev battery cell chip semiconductor electronics component "
+    "components part parts raw material materials metal steel software technology logistics "
+    "industrial industry equipment machinery tier one two three 1 2 3 first second "
+    "tier-1 tier-2 tier-3 oem "
+    "chinese japanese korean german french italian spanish american european asian indian "
+    "british swedish taiwanese mexican canadian".split())
 
 
 def is_generic_company_phrase(name: Optional[str]) -> bool:
-    """True for category phrases that are not a named organization.
+    """True for a category phrase that is not a named organization.
 
-    Blocks ``Auto supplier`` / ``major supplier`` while allowing legitimate names
-    that contain Supplier/Manufacturing as part of a proper organization.
+    "Major supplier", "global company" and "BMW suppliers" are blocked. "Acme Suppliers"
+    and "Supplier Holdings Inc" are names: the noun is part of a proper name.
     """
-    text = " ".join(str(name or "").split()).strip().casefold()
-    if not text:
+    words = str(name or "").split()
+    if not words or words[-1].casefold() not in _COMPANY_NOUNS:
         return False
-    if text in _GENERIC_COMPANY_EXACT or text in _GENERIC_COMPANY_PHRASES:
+    if len(words) > 2 and words[-1] == "Company" and all(word[0].isupper() for word in words):
+        return False  # "National Steel Company"
+    if all(word.casefold() in _CATEGORY_WORDS for word in words[:-1]):
         return True
-    if len(text) < 4:
-        return False
-    tokens = text.split()
-    # Real orgs usually carry a legal/corporate marker or look like a proper name.
-    has_org_marker = any(token.rstrip(".") in _ORG_MARKERS for token in tokens)
-    for suffix in _GENERIC_COMPANY_SUFFIXES:
-        if text.endswith(suffix) and " " in text and not has_org_marker:
-            # "Bosch Manufacturing" keeps Manufacturing as a proper-name token with
-            # capitalization historically; after casefold we rely on org markers /
-            # multi-token proper nouns of length >= 3 that do not start with a
-            # category adjective alone.
-            head = text[: -len(suffix)].strip()
-            if head in {
-                "auto", "major", "battery", "japanese", "chinese", "korean",
-                "component", "parts", "material", "raw material", "key",
-                "tier 1", "tier one", "oem", "chip", "semiconductor",
-            }:
-                return True
-            if len(head.split()) <= 2 and not has_org_marker and head in {
-                "auto", "major", "battery", "japanese", "component",
-            }:
-                return True
-            # Plural category forms without org markers remain generic.
-            if suffix.strip() in {"suppliers", "manufacturers", "vendors", "providers"}:
-                return True
-    return False
+    # "BMW suppliers" is a group; a proper name writes its last word with a capital.
+    return words[-1].islower() and words[-1].endswith("s")
 
 
 def is_ontology_valid(
@@ -332,7 +301,7 @@ def _repair_relation(llm, row: dict[str, Any], ontology: dict[str, Any]) -> Opti
     except Exception as error:  # noqa: BLE001
         raise RuntimeError("ontology repair failed; document remains retryable") from error
     decision = str(payload.get("decision") or "").lower()
-    if decision == "reject" or not payload.get("evidence_support", True):
+    if decision == "reject" or payload.get("evidence_support") is not True:
         return None
     if decision == "keep":
         return row.get("relation")
@@ -449,7 +418,7 @@ def _request_evidence_decisions(
             if row_by_id[cid].get("relation") == "suppliesTo":
                 scope = text_of(item.get("scope")).casefold()
                 row_by_id[cid].update(
-                    judged_status=clean_status(item.get("status")),
+                    judged_status=read_status(item.get("status")),
                     judged_scope=scope if scope in ("relation", "part") else "unknown",
                     _judged_date=text_of(item.get("event_date")) or None,
                 )
@@ -580,14 +549,22 @@ def _source_passages(source: str) -> list[str]:
     return [passage.strip() for passage in passages if passage.strip()]
 
 
-def _sentence_around(quote: str, sentences: list[str]) -> tuple[Optional[str], str]:
+def _sentence_around(
+    quote: str, sentences: list[str], names: Iterable[str] = (),
+) -> tuple[Optional[str], str]:
     """The complete source sentence that contains ``quote``, and it with its neighbours.
 
     ``quote`` and ``sentences`` are normalized. A model may cut "until 2015" off a quote;
-    the sentence comes from the source, so nothing can be missing.
+    the sentence comes from the source, so nothing can be missing. When a document repeats
+    the sentence, the place whose neighbours mention most of ``names`` is used.
     """
+    def around(first: int, last: int) -> str:
+        return " ".join(sentences[max(0, first - _CONTEXT_SENTENCES):last + 1 + _CONTEXT_SENTENCES])
+
     if quote in sentences:
-        first = last = sentences.index(quote)
+        places = [index for index, sentence in enumerate(sentences) if sentence == quote]
+        first = last = max(places, key=lambda index: (
+            sum(_surface_present(around(index, index), [name]) for name in names), -index))
     else:
         begin = " ".join(sentences).find(quote)
         if not quote or begin < 0:
@@ -602,43 +579,48 @@ def _sentence_around(quote: str, sentences: list[str]) -> tuple[Optional[str], s
                 last = index
                 break
             position = stop + 1
-    context = " ".join(sentences[max(0, first - _CONTEXT_SENTENCES):last + 1 + _CONTEXT_SENTENCES])
-    return " ".join(sentences[first:last + 1]), context
+    return " ".join(sentences[first:last + 1]), around(first, last)
 
 
-def _settle_time(row: dict[str, Any], source_text: Optional[str]) -> None:
+def _settle_time(row: dict[str, Any]) -> None:
     """Fix what an accepted supply fact says about time, from both models' readings."""
     published = parse_event_date(row.get("published_at"))
-    published_day = published[0] if published else None
-    # A year that is neither in the text nor the year of publication was made up.
-    known = f"{source_text.casefold()} {text_of(row.get('published_at'))}" if source_text else None
-    row["event_date"], period = None, None
-    for text in (row.pop("_extracted_date", None), row.pop("_judged_date", None)):
-        text = text_of(text)
-        years = re.findall(r"(?:19|20)\d\d", text)
-        if not text or (known is not None and not all(
-            part in known for part in (years or [text.casefold()])
-        )):
-            continue
-        found = parse_event_date(text, published_day)
-        # The day of the news is not the day of the event unless the sentence says so.
-        if found and found == published and (
-            text.casefold() not in normalize_evidence_text(row.get("evidence")).casefold()
-        ):
-            continue
-        row["event_date"], period = text, found
-        break
+    row["event_date"], period = event_date_in_sentence(
+        (row.pop("_extracted_date", None), row.pop("_judged_date", None)),
+        normalize_evidence_text(row.get("evidence")), published[0] if published else None,
+    )
     row["event_start"] = period[0].isoformat() if period else None
     row["event_end"] = period[1].isoformat() if period else None
-    row["supply_status"] = row.get("supply_status") or settle_status(
-        text_of(row.get("extracted_status")) or None, text_of(row.get("judged_status")) or None,
-    )
+    readings = [text_of(row.get(key)) or None for key in ("extracted_status", "judged_status")]
+    # Both models are asked for a status. Facts read from a supplier list are not.
+    unread = not any(readings) and row.get("extraction_path") != "structured_supplier_list"
+    row["supply_status"] = row.get("supply_status") or (
+        UNCERTAIN if unread else settle_status(*readings))
+
+
+def _unidentified_side(llm, config: dict[str, Any], row: dict[str, Any], context: str) -> Optional[str]:
+    """The side the evidence sentence does not name and the text does not identify.
+
+    "This plant also supplied Ford" names no supplier. The model is asked who is meant
+    without seeing our proposal, because a judge that sees a name tends to confirm it.
+    """
+    from ..llm.adjudication import company_meant
+    from .resolve import identity_plausible
+
+    for side, role in (("subject", "supplier"), ("object", "customer")):
+        names = [name for key in ("mention", "name") if (name := text_of(row.get(f"{side}_{key}")))]
+        if _surface_present(str(row.get("evidence") or ""), names):
+            continue
+        meant = company_meant(llm, config, str(row.get("evidence") or ""), context, role)
+        if meant is None or not any(identity_plausible(meant, name) for name in names):
+            return side
+    return None
 
 
 def _surface_present(passage: str, values: list[Any]) -> bool:
     normalized = normalize_evidence_text(passage).casefold()
     return any(
-        normalize_evidence_text(value).casefold() in normalized
+        contains_name(normalized, normalize_evidence_text(value).casefold())
         for value in values
         if normalize_evidence_text(value)
     )
@@ -729,6 +711,7 @@ def validate_facts_frame(
     max_repair = int(ontology_cfg.get("max_repair_attempts", 1))
     evidence_cfg = validation.get("evidence") or {}
     evidence_batch = int(evidence_cfg.get("batch_size", 10))
+    resolve_unnamed_actor = bool(evidence_cfg.get("resolve_unnamed_actor", False))
     incomplete_batch_attempts = int(evidence_cfg.get("incomplete_batch_max_attempts", 2))
     incomplete_retry_batch = int(evidence_cfg.get("incomplete_retry_batch_size", 1))
     policy = load_relation_evidence(evidence_cfg.get("policy_file"))
@@ -915,7 +898,10 @@ def validate_facts_frame(
         row["_context"] = ""
         if row["evidence_quote_grounded"]:
             quote_now = normalize_evidence_text(row["evidence"])
-            sentence, row["_context"] = _sentence_around(quote_now, sentences)
+            sentence, row["_context"] = _sentence_around(quote_now, sentences, [
+                str(row.get(f"{side}_mention") or row.get(f"{side}_name") or "")
+                for side in ("subject", "object")
+            ])
             if (
                 sentence and len(sentence) <= _MAX_SENTENCE_CHARS
                 and re.search(r"\w", sentence.replace(quote_now, "", 1))
@@ -1227,7 +1213,15 @@ def validate_facts_frame(
         for row in batch:
             decision = decisions.get(row["candidate_fact_id"], "unclear")
             row["judge_model"] = judge_model
-            if decision == "supports":
+            if (
+                resolve_unnamed_actor and decision == "supports"
+                and row.get("relation") == "suppliesTo"
+                and (side := _unidentified_side(llm, config, row, str(row.get("_context") or "")))
+            ):
+                trace_check(row, "actor_identity", executed=True, decision="fail",
+                            reason="actor_not_identified", details={"side": side})
+                rejected_rows.append(_reject_row(row, "evidence", f"actor_not_identified:{side}"))
+            elif decision == "supports":
                 trace_check(row, "semantic_entailment", executed=True,
                             decision="pass", reason="evidence_entailed")
                 row["evidence_validated"] = True
@@ -1291,7 +1285,7 @@ def validate_facts_frame(
 
     for row in accepted_rows:
         if row.get("relation") == "suppliesTo":
-            _settle_time(row, source_text)
+            _settle_time(row)
         else:
             row.update(dict.fromkeys(_TIME_COLUMNS))
     accepted = pd.DataFrame(accepted_rows)

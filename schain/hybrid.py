@@ -146,6 +146,8 @@ def coverage_report(
     facts = load_facts(config)
     from_files = facts[facts.content_source == FILE_SOURCE] if not facts.empty else facts
     documents = _supply_edges(from_files, config, connection)
+    from_web = facts[facts.content_source != FILE_SOURCE] if not facts.empty else facts
+    web = _supply_edges(from_web, config, connection)
     everything = _supply_edges(facts, config, connection)
 
     relations: dict[str, list[dict[str, Any]]] = {"documents": [], "both": [], "web": []}
@@ -155,6 +157,11 @@ def coverage_report(
             "supplier": row["subject_name"], "customer": row["object_name"],
             "state": row["supply_state"], "document_count": int(row["document_count"]),
         }
+        if row["evidence_origin"] == "both":
+            # The web can name a relation of the documents only to say that it is over.
+            state = web[key]["supply_state"] if key in web else "uncertain"
+            item["web_says"] = {"active": "supplies", "ending": "supplies", "ended": "ended"}.get(
+                state, "unclear")
         relations.setdefault(row["evidence_origin"] or "unknown", []).append(item)
         before = documents.get(key)
         if before is not None and before["supply_state"] != row["supply_state"]:
@@ -162,6 +169,9 @@ def coverage_report(
                 "supplier": row["subject_name"], "customer": row["object_name"],
                 "state_in_documents": before["supply_state"], "state_with_web": row["supply_state"],
             })
+
+    def web_says(answer: str) -> int:
+        return sum(item["web_says"] == answer for item in relations["both"])
 
     companies: dict[str, str] = {}
     if not from_files.empty:
@@ -175,7 +185,9 @@ def coverage_report(
         "counts": {
             "relations_in_documents": len(documents),
             "relations_only_in_documents": len(relations["documents"]),
-            "relations_confirmed_by_web": len(relations["both"]),
+            "relations_confirmed_by_web": web_says("supplies"),
+            "relations_ended_on_web": web_says("ended"),
+            "relations_unclear_on_web": web_says("unclear"),
             "relations_added_by_web": len(relations["web"]),
             "relations_changed_by_web": len(changed),
             "companies_in_documents": len(companies),

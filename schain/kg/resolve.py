@@ -335,6 +335,36 @@ def _known_canonical(cache: dict[str, dict[str, Any]], label: str) -> dict[str, 
     return known
 
 
+def _likely_known(names: list[str], known: list[str], limit: int) -> list[str]:
+    """The known names to offer next to ``names``: all of them, or the ``limit`` most alike.
+
+    Alike means initials ("CATL"), a shared word, or shared letter groups. A name that
+    shares nothing is left out, so a large graph does not fill the prompt.
+    """
+    if len(known) <= limit:
+        return known
+
+    def letters(key: str) -> set[str]:
+        return {f" {key} "[i:i + 3] for i in range(len(key))}
+
+    wanted = [(name, key, set(key.split()), letters(key))
+              for name in names if (key := normalization_key(name))]
+
+    def score(candidate: str) -> float:
+        key = normalization_key(candidate)
+        words, groups = set(key.split()), letters(key)
+        best = 0.0
+        for name, other, other_words, other_groups in wanted:
+            if _is_acronym_of(other, key, candidate) or _is_acronym_of(key, other, name):
+                return 3.0
+            shared = len(groups & other_groups) / max(1, len(groups | other_groups))
+            best = max(best, shared + (1.0 if words & other_words else 0.0))
+        return best
+
+    scored = sorted(((score(name), name) for name in known), key=lambda pair: (-pair[0], pair[1]))
+    return [name for value, name in scored[:limit] if value >= 0.2]
+
+
 def resolve_entities(
     graph: Neo4jGraph,
     llm: Optional[LLMInterface] = None,
@@ -413,8 +443,9 @@ def resolve_entities(
         # alias attaches to an existing entity instead of creating a second one.
         known = _known_canonical(cache, label)
         candidates = list(representatives)
-        if known and len(known) <= MAX_KNOWN_CANDIDATES:
-            candidates += [name for name in known if name not in candidates]
+        candidates += [
+            name for name in _likely_known(representatives, list(known), MAX_KNOWN_CANDIDATES)
+            if name not in candidates]
 
         if llm is not None and len(candidates) > 1:
             groups = _llm_groups(

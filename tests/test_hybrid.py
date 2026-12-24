@@ -11,6 +11,7 @@ import yaml
 from schain import state
 from schain.__main__ import build_parser, main
 from schain.config import load_config, storage_path
+from schain.expansion.loop import run_expand
 from schain.hybrid import coverage_report, run_hybrid, withheld_companies
 from schain.kg.support import evidence_origin, load_edge_support
 from schain.sources.base import SearchResult
@@ -188,6 +189,10 @@ def test_report_shows_a_relation_the_web_changed_and_a_gap_it_filled(config, db,
     report = coverage_report(config, db)
     assert [(c["supplier"], c["state_in_documents"], c["state_with_web"])
             for c in report["changed_by_web"]] == [("S", "active", "ended")]
+    # The web named this relation, but only to say that it is over: that confirms nothing.
+    assert {key: report["counts"][f"relations_{key}_on_web"] for key in ("ended", "unclear")} == {
+        "ended": 1, "unclear": 0}
+    assert report["counts"]["relations_confirmed_by_web"] == 0
     assert report["supplier_found_by_web"] == ["S"]
     assert report["counts"]["relations_added_by_web"] == 1
 
@@ -262,3 +267,24 @@ def test_a_spelling_from_the_documents_never_reaches_a_query(config, db, ontolog
     queries = build_escalation_queries(
         config, "BMW", 0, stages=["directional", "broad"], aliases=["Project Falcon"])
     assert queries and not any("Falcon" in item["query"] for item in queries)
+
+
+@pytest.mark.parametrize("attempts, expected", [(1, ["FAILED"]), (2, ["PENDING", "FAILED"])])
+def test_a_failed_search_is_tried_as_often_as_configured(
+    config, db, ontology, monkeypatch, attempts, expected,
+):
+    """Checked on the frontier status after every failed search of the only seed."""
+    config["runtime"]["max_retrieval_attempts"] = attempts
+    seen, original = [], state.set_frontier_status
+
+    def record(connection, key, status, *args, **kwargs):
+        seen.append(status)
+        return original(connection, key, status, *args, **kwargs)
+
+    def broken(*args, **kwargs):
+        raise OSError("no connection")
+
+    monkeypatch.setattr("schain.expansion.loop.state.set_frontier_status", record)
+    monkeypatch.setattr("schain.expansion.loop.retrieve_for_entity", broken)
+    run_expand(config, db, ReadingLLM(), ontology, None)
+    assert seen == [getattr(state, name) for name in expected]

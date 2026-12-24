@@ -96,6 +96,36 @@ def _parse_object(raw: str) -> dict[str, Any]:
     return payload
 
 
+UNNAMED_ACTOR_PROMPT = """\
+Read the passage and answer one question about the marked sentence.
+Return JSON only.
+
+Passage:
+{context}
+
+Marked sentence:
+{sentence}
+
+Question: the marked sentence does not name the {role}. It uses a pronoun or a
+description instead. Which company is meant?
+
+Return:
+{{
+  "company": "its name as written in the passage, or unknown",
+  "quote": "the words of the passage that show it, word for word, or empty"
+}}
+
+Rules:
+- Use only the passage. Never use outside knowledge.
+- A plant, site or factory stands for a company only if the passage says which
+  company owns or runs it.
+- A company that sells software, equipment or services to a plant does not run it.
+- The publisher or owner of the web page is not the answer unless the passage
+  says so.
+- If more than one company is possible, answer unknown.
+"""
+
+
 def _hash_key(*parts: str) -> str:
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:24]
 
@@ -119,17 +149,17 @@ def adjudicate_supply_direction(
     if not retrieval.get("semantic_direction_adjudication", True) or llm is None:
         return {"supported": False, "status": "ambiguous", "reason": "adjudication_disabled",
                 "supplier": None, "customer": None}
-    key = _hash_key("direction", *_judge_identity(llm, DIRECTION_PROMPT),
-                    subject, obj, evidence[:500], context[:300])
+    prompt = DIRECTION_PROMPT.format(
+        subject=subject, object=obj, evidence=evidence or "", context=(context or "")[:1200],
+    )
+    # The whole question: two texts that differ only at the end are two questions.
+    key = _hash_key("direction", *_judge_identity(llm, DIRECTION_PROMPT), prompt)
     path = _cache_path(config, "direction", key)
     if path.exists():
         try:
             return json.loads(path.read_text(encoding="utf-8"))
         except (ValueError, OSError):
             pass
-    prompt = DIRECTION_PROMPT.format(
-        subject=subject, object=obj, evidence=evidence or "", context=(context or "")[:1200],
-    )
     previous = getattr(llm, "stage", None)
     judged = False
     try:
@@ -184,19 +214,6 @@ def second_pass_evidence(
         return "DISABLED"
     if llm is None:
         return "AMBIGUOUS"
-    key = _hash_key(
-        "evidence", *_judge_identity(llm, EVIDENCE_SECOND_PASS_PROMPT),
-        str(row.get("subject_id") or ""),
-        str(row.get("relation") or ""),
-        str(row.get("object_id") or ""),
-        str(row.get("evidence") or "")[:500],
-    )
-    path = _cache_path(config, "evidence", key)
-    if path.exists():
-        try:
-            return str(json.loads(path.read_text(encoding="utf-8")).get("decision") or "AMBIGUOUS")
-        except (ValueError, OSError):
-            pass
     prompt = EVIDENCE_SECOND_PASS_PROMPT.format(
         subject=row.get("subject_name"),
         subject_type=row.get("subject_type"),
@@ -205,6 +222,13 @@ def second_pass_evidence(
         object_type=row.get("object_type"),
         evidence=row.get("evidence") or "",
     )
+    key = _hash_key("evidence", *_judge_identity(llm, EVIDENCE_SECOND_PASS_PROMPT), prompt)
+    path = _cache_path(config, "evidence", key)
+    if path.exists():
+        try:
+            return str(json.loads(path.read_text(encoding="utf-8")).get("decision") or "AMBIGUOUS")
+        except (ValueError, OSError):
+            pass
     previous = getattr(llm, "stage", None)
     decision = "AMBIGUOUS"
     judged = False
@@ -256,3 +280,38 @@ def second_pass_evidence(
         except OSError:
             pass
     return decision
+
+
+def company_meant(
+    llm, config: dict[str, Any], sentence: str, context: str, role: str,
+) -> Optional[str]:
+    """The company a sentence means by "it" or "the plant", or None when the text is unclear.
+
+    The answer counts only with a quote that really stands in the passage.
+    """
+    prompt = UNNAMED_ACTOR_PROMPT.format(context=context, sentence=sentence, role=role)
+    key = _hash_key("actor", *_judge_identity(llm, UNNAMED_ACTOR_PROMPT), prompt)
+    path = _cache_path(config, "actor", key)
+    parsed: dict[str, Any] = {}
+    if path.exists():
+        try:
+            parsed = json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            pass
+    if not parsed:
+        previous = getattr(llm, "stage", None)
+        try:
+            if hasattr(llm, "stage"):
+                llm.stage = "evidence_judge"
+            parsed = _parse_object(llm.invoke(prompt).content)
+            path.write_text(json.dumps(parsed, indent=2), encoding="utf-8")
+        except Exception as error:  # noqa: BLE001
+            logger.warning("the question who is meant failed: %s", error)
+        finally:
+            if hasattr(llm, "stage") and previous is not None:
+                llm.stage = previous
+    company = " ".join(str(parsed.get("company") or "").split())
+    quote = " ".join(str(parsed.get("quote") or "").split())
+    if not company or company.casefold() == "unknown" or not quote:
+        return None
+    return company if quote.casefold() in " ".join(context.split()).casefold() else None

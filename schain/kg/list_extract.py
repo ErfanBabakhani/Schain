@@ -10,6 +10,7 @@ import re
 from typing import Any, Optional
 
 from ..names import canonical_id, normalization_key
+from .entity_types import is_country_or_region
 from .facts import fact_id
 from .validate import is_generic_company_phrase
 
@@ -118,7 +119,7 @@ def extract_supplier_list_facts(
             supplier = re.sub(r"\s+", " ", supplier)
             if len(supplier) < 2 or len(supplier) > 80:
                 continue
-            if is_generic_company_phrase(supplier):
+            if is_generic_company_phrase(supplier) or is_country_or_region(supplier):
                 continue
             if normalization_key(supplier) == normalization_key(customer):
                 continue

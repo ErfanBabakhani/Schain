@@ -14,6 +14,7 @@ import argparse
 import csv
 import json
 import logging
+from datetime import date
 from pathlib import Path
 from typing import Any, Optional
 
@@ -91,9 +92,16 @@ def build_parser() -> argparse.ArgumentParser:
             help="repeat for each explicit seed; preserves names containing commas",
         )
 
+    def add_document_date(sub: argparse.ArgumentParser) -> None:
+        sub.add_argument(
+            "--document-date", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD",
+            help="date of the documents, for files that do not state one themselves",
+        )
+
     ingest = subparsers.add_parser("ingest", help="process documents already in hand")
     add_common(ingest, "config/ingest.yaml")
     ingest.add_argument("--input", type=Path, default=None, help="file or directory")
+    add_document_date(ingest)
 
     expand = subparsers.add_parser("expand", help="discover suppliers from seed companies")
     add_common(expand, "config/expansion.yaml")
@@ -113,6 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_common(hybrid, "config/hybrid.yaml")
     hybrid.add_argument("--input", type=Path, default=None, help="file or directory")
+    add_document_date(hybrid)
     add_expansion_overrides(hybrid)
     names = hybrid.add_mutually_exclusive_group()
     names.add_argument(
@@ -272,6 +281,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.checkpoint_store is not None:
         config.setdefault("checkpoint_store", {})["directory"] = str(args.checkpoint_store)
         config["checkpoint_store"]["enabled"] = True
+    if getattr(args, "document_date", None):
+        config.setdefault("ingest", {})["document_date"] = args.document_date.isoformat()
     if args.mode == "hybrid":
         if args.allow_name:
             allowed = config.setdefault("hybrid", {}).get("allowed_names") or []

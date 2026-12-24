@@ -25,7 +25,7 @@ seed that only the documents name becomes Tier 1. Then the web search of `EXPAND
   with `--allow-name NAME` or `--search-private-names` to continue; nothing is read twice.
 - **Evidence is labelled.** Every edge has `evidence_origin`: `documents`, `web` or `both`.
 - **The report** (`data/hybrid/state/hybrid_report.json`) lists what the web confirmed, what
-  it added, which relations changed state (for example `active` in the documents and `ended`
+  it calls ended or leaves unclear, what it added, which relations changed state (for example `active` in the documents and `ended`
   with the web), and which companies had no known supplier before and after.
 
 Both kinds of evidence count the same, and the dates decide the state of a relation. Search
@@ -102,7 +102,7 @@ a no-op stub kept for imports).
 
 A `suppliesTo` edge advances the frontier when the subject is a `Company`, the ontology
 pattern is valid, evidence validation supports the relation, and the subject is not a
-generic category phrase such as "chip suppliers". Title/snippet evidence counts when it is
+generic category phrase such as "chip suppliers" or a country. Title/snippet evidence counts when it is
 explicit.
 
 Source reputation (`config/source_reputation.yaml`, `schain/sources/reputation.py`) is
@@ -173,7 +173,12 @@ complete source sentence, taken from the document by code; the model's own quote
 - Events are ordered by event date, else publication date, never by discovery order.
 - The end of one product or contract does not end the relation, and a new supplier does not
   replace an old one unless the text says so.
-- A renewal or restart after an ending reopens the relation.
+- After an ending, only an explicit restart or renewal, or supply dated later, reopens the
+  relation. Another page that just says "A supplies B" makes it `contested`: it may repeat
+  old wording. Every later period (plan, ending, restart) follows the same rules.
+- "A supplied B in 2020" ends a relation only when no other document reports supply, and
+  such an ending always needs review. An ending of unclear scope never ends the relation.
+- An event date is kept only if the evidence sentence states it, otherwise it stays empty.
 - An undated document supports the relation but leaves `last_confirmed` empty.
 
 `edge_support.parquet` and each exported `suppliesTo` edge (`temporal`) carry the state,

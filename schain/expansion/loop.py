@@ -558,7 +558,8 @@ def run_expand(
                         retrieval_checkpoint.save(entity_key, tier, results, stages=stages)
             except Exception as error:
                 checkpoint_time()
-                retriable = int(row["attempts"]) + 1 < int(runtime.get("max_retrieval_attempts", 2))
+                # attempts already counts this one.
+                retriable = int(row["attempts"]) < int(runtime.get("max_retrieval_attempts", 2))
                 state.set_frontier_status(connection, entity_key, state.PENDING if retriable else state.FAILED,
                                           str(error), stop_reason="retrieval_failed")
                 continue

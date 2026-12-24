@@ -69,7 +69,9 @@ ingest:
 validation:
   ontology:
     enabled: true
-    repair_invalid_relation: true
+    # Ask the judge for another relation when the types do not fit. Off: a guessed
+    # relation is not stated in the text (12 attempts in our test runs, none accepted).
+    repair_invalid_relation: false
     max_repair_attempts: 1
   evidence:
     enabled: true
@@ -88,6 +90,10 @@ validation:
     # a time by default. Exhausted IDs are rejected as semantic_validation_incomplete.
     incomplete_batch_max_attempts: 2
     incomplete_retry_batch_size: 1
+    # When the sentence does not name the supplier or the customer ("this plant also
+    # supplied Ford"), ask the judge who is meant and reject the fact if the text does
+    # not say. Off until the question has been tested on real texts.
+    resolve_unnamed_actor: false
     # Relation-specific lexical + directional policy (assists LLM; not a lone filter).
     policy_file: config/relation_evidence.yaml
 
