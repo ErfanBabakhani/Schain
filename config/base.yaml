@@ -79,6 +79,17 @@ validation:
     # Relation-specific lexical + directional policy (assists LLM; not a lone filter).
     policy_file: config/relation_evidence.yaml
 
+# --- supply relations over time ------------------------------------------------------
+
+# The state of each supply relation is computed by fixed rules from all of its dated
+# evidence (schain/kg/temporal.py); nothing is overwritten.
+temporal:
+  # Compute states as of this day (YYYY-MM-DD) and ignore later news; null = today.
+  as_of: null
+  # Only suppliers in these states are expanded. "ended" and "uncertain" are kept in the
+  # graph with their evidence but are not searched further.
+  expandable_states: [active, ending, planned, contested]
+
 # Informational source metadata only: it never gates fact acceptance or the frontier.
 source_reputation:
   enabled: true

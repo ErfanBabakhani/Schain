@@ -1,0 +1,267 @@
+"""Supply relations over time: dates, statuses and the state rules (DYNAMIC design)."""
+from datetime import date
+
+import pandas as pd
+import pytest
+
+from schain.kg.facts import FACT_COLUMNS
+from schain.kg.support import aggregate_edge_support, frontier_supplier_records
+from schain.kg.temporal import (
+    UNCERTAIN, as_of_date, clean_status, format_period, parse_event_date, publication_date,
+    publication_date_in_text, settle_status, supply_state,
+)
+
+TODAY = date(2026, 12, 24)
+
+
+def said(status, published=None, event=None, doc="d1", scope=None, extracted="2026-12-24"):
+    """One accepted fact, dated the way validation stores it."""
+    period = parse_event_date(event, date.fromisoformat(published) if published else None)
+    return {
+        "doc_id": doc, "supply_status": status, "published_at": published,
+        "event_start": period[0].isoformat() if period else None,
+        "event_end": period[1].isoformat() if period else None,
+        "judged_scope": scope, "extracted_at": extracted,
+    }
+
+
+def state_of(*rows, as_of=TODAY):
+    return supply_state(rows, as_of)["supply_state"]
+
+
+@pytest.mark.parametrize("text, published, expected", [
+    ("2024", None, "2024"),
+    ("March 2024", None, "2024-03"),
+    ("March of 2024", None, "2024-03"),
+    ("Sept. 2023", None, "2023-09"),
+    ("31 March 2024", None, "2024-03-31"),
+    ("March 31, 2024", None, "2024-03-31"),
+    ("2024-03-31", None, "2024-03-31"),
+    ("Q3 2025", None, "2025-07-01/2025-09-30"),
+    ("the third quarter of 2025", None, "2025-07-01/2025-09-30"),
+    ("second half of 2025", None, "2025-07-01/2025-12-31"),
+    ("H1 2025", None, "2025-01-01/2025-06-30"),
+    ("from 2010 to 2014", None, "2014"),
+    ("between March 2010 and June 2014", None, "2014-06"),
+    ("next month", "2026-12-10", "2027-01"),
+    ("the end of next month", "2026-01-31", "2026-02"),
+    ("last year", "2026-12-10", "2025"),
+    ("this week", "2026-12-10", "2026-12-07/2026-12-13"),
+    ("last March", "2026-02-10", "2025-03"),
+    ("next spring", "2026-12-10", "2027-03-01/2027-05-31"),
+])
+def test_dates_are_read_as_the_period_they_can_mean(text, published, expected):
+    anchor = date.fromisoformat(published) if published else None
+    assert format_period(parse_event_date(text, anchor)) == expected
+
+
+@pytest.mark.parametrize("text", [None, "", float("nan"), "soon", "next month", "31 February 2024",
+                                  "model 3000", "in the coming years"])
+def test_a_date_that_cannot_be_read_is_never_guessed(text):
+    period = parse_event_date(text)
+    # "31 February 2024" still names a year.
+    assert period is None or (text == "31 February 2024" and period[0].year == 2024)
+
+
+@pytest.mark.parametrize("value, retrieved, expected", [
+    ("2026-03-04T10:00:00Z", None, "2026-03-04"),
+    ("20260304T101500Z", None, "2026-03-04"),
+    ("Wed, 04 Mar 2026 10:00:00 GMT", None, "2026-03-04"),
+    ("March 4, 2026", None, "2026-03-04"),
+    ("3 days ago", "2026-03-07T08:00:00+00:00", "2026-03-04"),
+    ("an hour ago", "2026-03-04T08:00:00+00:00", "2026-03-04"),
+    ("3 days ago", None, None),
+    ("March 2026", None, None),
+    ("yesterday-ish", None, None),
+    (None, None, None),
+])
+def test_publication_date_formats_of_the_providers(value, retrieved, expected):
+    assert publication_date(value, retrieved) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Published 4 March 2026\nCATL supplies BMW.", "2026-03-04"),
+    ("Date: 2026-03-04\n\nCATL supplies BMW.", "2026-03-04"),
+    ("MUNICH, March 4, 2026 - CATL supplies BMW.", "2026-03-04"),
+    ("CATL supplied BMW until 4 March 2026.", None),
+    ("CATL supplies BMW.", None),
+])
+def test_publication_date_of_a_file_comes_only_from_a_date_line(text, expected):
+    assert publication_date_in_text(text) == expected
+
+
+@pytest.mark.parametrize("extracted, judged, expected", [
+    ("active", "active", "active"),
+    ("started", "active", "active"),
+    ("ended", "ended", "ended"),
+    ("ended", "past_only", "past_only"),
+    ("planned_start", "active", "planned_start"),
+    ("planned_end", "planned_end", "planned_end"),
+    ("planned_end", "ended", "planned_end"),
+    # An ending seen by one model only never closes a relation.
+    ("ended", "active", UNCERTAIN),
+    ("active", "ended", UNCERTAIN),
+    ("planned_end", "active", UNCERTAIN),
+    ("active", "planned_end", UNCERTAIN),
+    ("ended", "planned_start", UNCERTAIN),
+    ("ended", None, UNCERTAIN),
+    (None, "past_only", UNCERTAIN),
+    ("planned_end", None, UNCERTAIN),
+    # Older facts and supplier lists carry no status.
+    (None, None, "active"),
+    ("active", None, "active"),
+    (None, "renewed", "renewed"),
+])
+def test_two_readings_of_one_sentence_are_combined(extracted, judged, expected):
+    assert settle_status(extracted, judged) == expected
+
+
+def test_only_the_closed_status_list_is_accepted():
+    assert clean_status(" Ended ") == "ended"
+    assert [clean_status(value) for value in ("terminated", "", None, float("nan"), 3)] == [None] * 5
+
+
+def test_silence_never_ends_a_relation():
+    result = supply_state([said("active", "2015-01-10")], TODAY)
+    assert result["supply_state"] == "active"
+    assert result["last_confirmed"] == "2015-01-10"
+
+
+def test_an_undated_document_leaves_the_last_confirmation_unknown():
+    result = supply_state([said("active")], TODAY)
+    assert (result["supply_state"], result["last_confirmed"]) == ("active", None)
+
+
+def test_old_news_found_today_does_not_revive_an_ended_relation():
+    rows = [said("ended", "2024-06-20", "June 2024"), said("active", "2020-07-16", doc="d2")]
+    assert state_of(*rows) == state_of(*reversed(rows)) == "ended"
+
+
+def test_the_ending_date_is_kept_with_its_precision():
+    result = supply_state([said("ended", "2016-05-01", "2015")], TODAY)
+    assert (result["supply_state"], result["end_date"]) == ("ended", "2015")
+    assert supply_state([said("ended", "2023-01-17")], TODAY)["end_date"] is None
+
+
+def test_the_end_of_one_product_does_not_end_the_relation():
+    assert state_of(said("ended", "2025-01-01", scope="part"),
+                    said("active", "2024-01-01", doc="d2")) == "active"
+    alone = supply_state([said("ended", "2025-01-01", scope="part")], TODAY)
+    assert (alone["supply_state"], alone["state_reason"]) == ("uncertain", "only_part_ended")
+
+
+def test_a_planned_end_is_active_until_then_and_uncertain_afterwards():
+    plan = said("planned_end", "2026-12-10", "next month")
+    assert state_of(plan) == "ending"
+    assert state_of(plan, as_of=date(2027, 1, 31)) == "ending"
+    after = supply_state([plan], date(2027, 2, 1))
+    assert (after["supply_state"], after["needs_review"]) == ("uncertain", True)
+    confirmed = said("active", "2027-02-10", doc="d2")
+    assert state_of(plan, confirmed, as_of=date(2027, 3, 1)) == "active"
+    ended = said("ended", "2027-02-10", doc="d2")
+    assert state_of(plan, ended, as_of=date(2027, 3, 1)) == "ended"
+
+
+def test_a_renewal_cancels_an_earlier_planned_end():
+    assert state_of(said("planned_end", "2026-01-10", "December 2027"),
+                    said("renewed", "2026-06-10", doc="d2")) == "active"
+
+
+def test_an_ending_announced_for_a_later_day_is_only_a_plan():
+    assert state_of(said("ended", "2026-12-10", "March 2027")) == "ending"
+    assert state_of(said("started", "2026-12-10", "2028")) == "planned"
+
+
+def test_a_planned_start_is_not_current_supply():
+    result = supply_state([said("planned_start", "2016-02-01")], TODAY)
+    assert (result["supply_state"], result["last_confirmed"]) == ("planned", None)
+    assert state_of(said("planned_start", "2016-02-01"),
+                    said("started", "2017-02-01", doc="d2")) == "active"
+
+
+def test_a_restart_or_renewal_after_the_ending_reopens_the_relation():
+    ended = said("ended", "2020-01-10", "2019")
+    assert state_of(ended, said("started", "2022-01-10", doc="d2")) == "active"
+    assert state_of(ended, said("renewed", "2022-01-10", doc="d2")) == "active"
+    assert state_of(ended, said("started", "2018-01-10", doc="d2")) == "ended"
+    restarted = supply_state([ended, said("started", "2022-01-10", "2021", doc="d2"),
+                              said("started", "2011-01-10", "2010", doc="d3")], TODAY)
+    assert (restarted["since"], restarted["end_date"]) == ("2021", None)
+
+
+def test_sources_that_disagree_after_the_ending():
+    ended = said("ended", "2024-01-10", "2023")
+    one = supply_state([ended, said("active", "2024-06-01", doc="d2")], TODAY)
+    assert (one["supply_state"], one["needs_review"]) == ("contested", True)
+    # Two separate later sources outweigh the ending; two sentences of one do not.
+    assert state_of(ended, said("active", "2024-06-01", doc="d2"),
+                    said("active", "2025-06-01", doc="d3")) == "active"
+    assert state_of(ended, said("active", "2024-06-01", doc="d2"),
+                    said("active", "2024-06-01", doc="d2")) == "contested"
+
+
+def test_disagreeing_models_do_not_close_a_relation_but_ask_for_review():
+    result = supply_state([said("active", "2024-01-10"),
+                           said(UNCERTAIN, "2025-01-10", doc="d2")], TODAY)
+    assert (result["supply_state"], result["needs_review"]) == ("active", True)
+    older = supply_state([said("active", "2025-01-10"),
+                          said(UNCERTAIN, "2024-01-10", doc="d2")], TODAY)
+    assert older["needs_review"] is False
+    assert state_of(said(UNCERTAIN, "2025-01-10")) == "uncertain"
+
+
+def test_a_past_snapshot_does_not_see_later_news():
+    rows = [said("active", "2020-07-16"), said("ended", "2024-06-20", "June 2024", doc="d2")]
+    assert state_of(*rows, as_of=date(2022, 1, 1)) == "active"
+    assert state_of(*rows, as_of=date(2025, 1, 1)) == "ended"
+    assert state_of(*rows, as_of=date(2019, 1, 1)) == "uncertain"
+
+
+def test_facts_from_older_runs_are_active():
+    old = {"doc_id": "d1", "relation": "suppliesTo"}
+    assert state_of(old) == "active"
+    assert state_of({**old, "supply_status": float("nan"), "published_at": pd.NA}) == "active"
+
+
+def test_as_of_is_read_from_the_configuration():
+    assert as_of_date({"temporal": {"as_of": "2026-11-05"}}) == date(2026, 11, 5)
+    assert as_of_date({"temporal": {"as_of": date(2026, 11, 5)}}) == date(2026, 11, 5)
+    with pytest.raises(ValueError):
+        as_of_date({"temporal": {"as_of": "last week"}})
+
+
+# --- edge table ------------------------------------------------------------------------
+
+
+def edge_support(*rows, temporal=None):
+    base = dict.fromkeys(FACT_COLUMNS)
+    base.update(
+        subject_id="company:s", subject_type="Company", subject_name="Alpha",
+        relation="suppliesTo", object_id="company:c", object_type="Company", object_name="Beta",
+        ontology_valid=True, evidence_validated=True, expansion_relevant=True,
+        direction_explicit=True, evidence_quote_grounded=True,
+    )
+    facts = pd.DataFrame([{**base, "fact_id": str(i), **row} for i, row in enumerate(rows)])
+    return aggregate_edge_support(facts, config={"temporal": {"as_of": "2026-12-24", **(temporal or {})}})
+
+
+@pytest.mark.parametrize("status, state, expands", [
+    ("active", "active", True), ("planned_end", "ending", True), ("planned_start", "planned", True),
+    ("ended", "ended", False), (UNCERTAIN, "uncertain", False),
+])
+def test_only_suppliers_that_may_still_supply_are_expanded(status, state, expands):
+    support = edge_support(said(status, "2026-12-01"))
+    row = support.iloc[0]
+    assert (row.supply_state, row.frontier_eligible) == (state, expands)
+    assert bool(frontier_supplier_records(support, {"company:c"}, ["suppliesTo"])) is expands
+    assert row.frontier_rejection_reason == (None if expands else f"supply_{state}")
+
+
+def test_expandable_states_are_configurable():
+    support = edge_support(said("planned_start", "2026-12-01"), temporal={"expandable_states": ["active"]})
+    assert not support.iloc[0].frontier_eligible
+
+
+def test_other_relations_have_no_supply_state():
+    support = edge_support({"relation": "owns"})
+    assert support.iloc[0].supply_state is None

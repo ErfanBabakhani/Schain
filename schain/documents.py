@@ -27,6 +27,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import pandas as pd
 
 from .checkpoint import atomic_write_parquet
+from .kg.temporal import publication_date_in_text
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +128,7 @@ def make_document(
     tier: Optional[int] = None,
     publisher_name: Optional[str] = None,
     publisher_url: Optional[str] = None,
+    published_at: Optional[str] = None,
 ) -> dict[str, Any]:
     """Build the normalized document record from raw text.
 
@@ -135,6 +137,7 @@ def make_document(
     ``content_source`` records where the text came from - "file" for INGEST,
     "full_text" or "title_snippet" for retrieved documents - so it is visible later
     whether a fact was extracted from an article body or only from a headline.
+    ``published_at`` is the publication day (ISO), or None when it is not known.
     """
     clean_title = title
     publisher = publisher_name
@@ -175,6 +178,7 @@ def make_document(
         "query": query,
         "origin_entity": origin_entity,
         "tier": tier,
+        "published_at": published_at,
     }
 
 
@@ -185,11 +189,13 @@ def load_document(
 ) -> dict[str, Any]:
     """Build the normalized document record for one input file."""
     path = Path(path)
+    text = read_document_text(path)
     record = make_document(
-        read_document_text(path),
+        text,
         source_url=source_url,
         title=title or path.stem,
         source_path=str(path),
+        published_at=publication_date_in_text(text),
     )
     logger.info(
         "loaded document %s (%s, %d chars)", record["doc_id"], path.name, record["char_count"]

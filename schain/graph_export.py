@@ -13,6 +13,7 @@ import logging
 import math
 import sqlite3
 import time
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -24,6 +25,7 @@ from .config import seed_entities, storage_dir, storage_path
 from .documents import normalize_url
 from .kg.facts import FACT_COLUMNS
 from .kg.support import aggregate_edge_support, contextualize_facts, load_document_origins
+from .kg.temporal import STATE_COLUMNS, as_of_date
 from .ontology import load_ontology
 
 logger = logging.getLogger(__name__)
@@ -500,6 +502,7 @@ def _build_nodes_and_edges(
     ontology: dict[str, Any],
     edge_support: Optional[pd.DataFrame] = None,
     max_tier: Optional[int] = None,
+    config: Optional[dict[str, Any]] = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], dict[str, Any]]:
     entity_types = set(ontology.get("entity_types") or [])
     relation_types = set(ontology.get("relation_types") or [])
@@ -514,7 +517,7 @@ def _build_nodes_and_edges(
             support_by_key[
                 (_as_str(row.get("subject_id")), _as_str(row.get("relation")), _as_str(row.get("object_id")))
             ] = row
-    fresh_support = aggregate_edge_support(facts, config={})
+    fresh_support = aggregate_edge_support(facts, config=config or {})
     fresh_by_key = {
         (row["subject_id"], row["relation"], row["object_id"]): row
         for row in fresh_support.to_dict(orient="records")
@@ -737,6 +740,9 @@ def _build_nodes_and_edges(
                     "origin_entity": _as_str(row.get("origin_entity")) or None,
                     "expansion_origin_ids": json_safe(row.get("expansion_origin_ids")) or [],
                     "expansion_relevant": _optional_bool(row.get("expansion_relevant")),
+                    "published_at": _as_str(row.get("published_at")) or None,
+                    "supply_status": _as_str(row.get("supply_status")) or None,
+                    "event_date": _as_str(row.get("event_date")) or None,
                 }
             )
 
@@ -824,6 +830,8 @@ def _build_nodes_and_edges(
                 "contested": contested,
             },
         }
+        if relation == "suppliesTo":
+            edge["temporal"] = {key: json_safe(fresh.get(key)) for key in STATE_COLUMNS}
         edges.append(edge)
 
     _recompute_shortest_tiers(nodes, edges, seed_ids, max_tier=max_tier)
@@ -922,14 +930,14 @@ def _build_documents(
         source_url = _as_str(row.get("source_url")) or None
         retrieval_url = _as_str(row.get("retrieval_url")) or None
         provider = _as_str(row.get("provider")) or None
-        published_at = None
+        published_at = _as_str(row.get("published_at")) or None
         lookup_url = source_url or retrieval_url
         if lookup_url:
             hit = search_by_url.get(normalize_url(lookup_url) or "")
             if hit:
                 if not provider:
                     provider = _as_str(hit.get("provider")) or None
-                published_at = _as_str(hit.get("published")) or None
+                published_at = published_at or _as_str(hit.get("published")) or None
         if provider is None and _as_str(row.get("content_source")) == "file":
             provider = "file"
         exported.append(
@@ -1103,6 +1111,9 @@ def _statistics(
             "title_snippet": doc_snip,
         },
         "quality_status": status_counts,
+        "supply_states": dict(sorted(Counter(
+            edge["temporal"]["supply_state"] for edge in edges if edge.get("temporal")
+        ).items())),
         "document_content": {
             "full_text": doc_full,
             "title_snippet": doc_snip,
@@ -1173,6 +1184,7 @@ def build_graph_bundle(
         facts, resolution_aliases, frontier, seeds, documents, ontology,
         edge_support=edge_support,
         max_tier=int(max_tier) if max_tier is not None else None,
+        config=config,
     )
     _enrich_evidence_providers(edges, documents, search_by_url)
 
@@ -1294,6 +1306,8 @@ def build_graph_bundle(
             "seed_groups": seed_groups(config) if config.get("seeds") else {},
             "seed_count": len(seeds),
             "max_tier": max_tier,
+            # Day for which the state of every supply relation was computed.
+            "as_of": as_of_date(config).isoformat(),
             "run_config": json_safe(run_snapshot),
             "run_config_provenance": (
                 "expansion_snapshot_legacy_artifacts_unverified"

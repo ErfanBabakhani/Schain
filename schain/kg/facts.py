@@ -22,6 +22,8 @@ import pandas as pd
 from ..checkpoint import atomic_write_parquet
 from neo4j_graphrag.components.types import Neo4jGraph
 
+from .temporal import clean_status, text_of
+
 logger = logging.getLogger(__name__)
 
 FACT_COLUMNS = [
@@ -40,14 +42,22 @@ FACT_COLUMNS = [
     "direction_explicit", "evidence_quote_grounded",
     "original_evidence", "evidence_repair_attempted",
     "evidence_repair_status", "evidence_repair_reason",
+    # What the evidence says about a supply relation in time (suppliesTo only).
+    # supply_status combines the extractor's and the judge's independent readings.
+    "supply_status", "extracted_status", "judged_status", "judged_scope",
+    "event_phrase", "event_date", "event_start", "event_end", "published_at",
 ]
 
 
 def fact_id(
     doc_id: str, subject_id: str, relation: str, object_id: str,
     evidence: Optional[str] = None, chunk_index: Optional[int] = None,
+    event: str = "",
 ) -> str:
     """Identify a witnessed triple without collapsing its other supporting quotes.
+
+    ``event`` separates two events that one sentence reports for the same pair, such as
+    a contract that was signed and later cancelled.
 
     The four-argument form retains the legacy document/triple identity for callers
     reading older artifacts. New extraction includes the quote and chunk. Resume
@@ -58,10 +68,28 @@ def fact_id(
         payload = "|".join([doc_id, subject_id, relation, object_id])
     else:
         payload = json.dumps(
-            [doc_id, subject_id, relation, object_id, evidence, chunk_index],
+            [doc_id, subject_id, relation, object_id, evidence, chunk_index]
+            + ([event] if event else []),
             ensure_ascii=False, separators=(",", ":"),
         )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def event_key(row: dict[str, Any]) -> str:
+    """The event a row reports, as the extractor described it; empty when it did not."""
+    if row.get("relation", "suppliesTo") != "suppliesTo":
+        return ""
+    status = text_of(row.get("extracted_status"))
+    return f"{status}|{text_of(row.get('event_phrase'))}" if status else ""
+
+
+def row_fact_id(row: dict[str, Any]) -> str:
+    """Fact id of a row as it stands now, for use after a repair changed the row."""
+    return fact_id(
+        str(row.get("doc_id") or ""), str(row.get("subject_id") or ""),
+        str(row.get("relation") or ""), str(row.get("object_id") or ""),
+        str(row.get("evidence") or ""), row.get("chunk_index"), event_key(row),
+    )
 
 
 def chunk_index_of(node_id: str, chunk_index_by_id: dict[str, int]) -> int:
@@ -77,11 +105,13 @@ def extraction_relationship_id(doc_id: str, relationship: Any) -> str:
     ).hexdigest()[:16]
 
 
-def candidate_fact_id_for_audit(
+def candidate_fact_id(
     doc_id: str, subject_id: str, relation: str, object_id: str, evidence: str,
+    event: str = "",
 ) -> str:
-    """Mirror validation's stable pre-repair identity without adding a dependency."""
-    payload = "|".join([doc_id, subject_id, relation, object_id, evidence or ""])
+    """Stable identity of a candidate, fixed before any repair."""
+    parts = [doc_id, subject_id, relation, object_id, evidence or ""]
+    payload = "|".join(parts + ([event] if event else []))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
@@ -112,6 +142,7 @@ def document_provenance(document: dict[str, Any]) -> dict[str, Any]:
                 "canonical_source_url", "source_domain", "source_known", "source_class",
                 "source_base_score", "source_effective_score", "content_source",
                 "source_group_id", "provider", "query", "origin_entity", "tier",
+                "published_at",
             )
         },
     }
@@ -165,13 +196,19 @@ def graph_to_facts(
             subject_type=subject["label"],
             origin_entity=origin,
         )
-        evidence = (relationship.properties or {}).get("evidence", "")
+        properties = relationship.properties or {}
+        evidence = properties.get("evidence", "")
         chunk_index = chunk_index_of(relationship.start_node_id, chunk_index_by_id)
+        event = {
+            "extracted_status": clean_status(properties.get("status")),
+            "event_phrase": str(properties.get("event_phrase") or "").strip() or None,
+            "event_date": str(properties.get("event_date") or "").strip() or None,
+        } if relationship.type == "suppliesTo" else {}
         row = {
                 "fact_id": fact_id(
                     document["doc_id"], subject["canonical_id"],
                     relationship.type, target["canonical_id"],
-                    evidence=evidence, chunk_index=chunk_index,
+                    evidence=evidence, chunk_index=chunk_index, event=event_key(event),
                 ),
                 "doc_id": document["doc_id"],
                 "chunk_index": chunk_index,
@@ -197,12 +234,13 @@ def graph_to_facts(
                 "evidence_repair_attempted": False,
                 "evidence_repair_status": "not_needed",
                 "evidence_repair_reason": None,
+                **event,
             }
         rows.append(row)
         if audit is not None:
-            candidate_id = candidate_fact_id_for_audit(
+            candidate_id = candidate_fact_id(
                 str(row["doc_id"]), str(row["subject_id"]), str(row["relation"]),
-                str(row["object_id"]), str(row["evidence"] or ""),
+                str(row["object_id"]), str(row["evidence"] or ""), event_key(row),
             )
             audit.emit(
                 "candidate_fact_created",

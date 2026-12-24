@@ -27,6 +27,7 @@ aliases), `relation_evidence.yaml` (what counts as evidence for each relation) a
 | where data, checkpoints and the graph JSON go | `base.yaml` → `storage` |
 | run time budget, resume behaviour | `base.yaml` → `runtime` |
 | fact validation policy | `base.yaml` → `validation` |
+| as-of day and which supply states are expanded | `base.yaml` → `temporal` |
 | seed companies, depth (`max_tier`), documents per run | `expansion.yaml` |
 | search providers, query templates, per-tier budgets | `expansion.yaml` → `expansion` |
 | chunking and input location for INGEST | `ingest.yaml` |

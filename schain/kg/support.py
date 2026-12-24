@@ -18,6 +18,7 @@ import pandas as pd
 
 from ..checkpoint import atomic_write_parquet
 from ..config import storage_path
+from .temporal import DEFAULT_EXPANDABLE_STATES, STATE_COLUMNS, as_of_date, supply_state
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,8 @@ EDGE_SUPPORT_COLUMNS = [
     "frontier_reason", "frontier_rejection_reason",
     "has_supporting_conflict",
     "updated_at",
+    # State of a supply relation on the as-of date; empty for other relations.
+    *STATE_COLUMNS,
 ]
 
 
@@ -273,6 +276,9 @@ def aggregate_edge_support(
 ) -> pd.DataFrame:
     """Build/refresh edge_support rows from accepted facts."""
     contradicting_edge_keys = contradicting_edge_keys or set()
+    as_of = as_of_date(config)
+    expandable_states = (config.get("temporal") or {}).get(
+        "expandable_states", DEFAULT_EXPANDABLE_STATES)
     if facts is None or facts.empty:
         return pd.DataFrame(columns=EDGE_SUPPORT_COLUMNS)
 
@@ -322,6 +328,12 @@ def aggregate_edge_support(
         status = "accepted_high_reputation" if max_score >= 85 else "accepted"
         if key in contradicting_edge_keys:
             status, eligible, rejection = "contested", False, "contested"
+        state = dict.fromkeys(STATE_COLUMNS)
+        if sample.get("relation") == "suppliesTo":
+            state = supply_state(group_rows, as_of)
+            frontier_reason["supply_state"] = state["supply_state"]
+            if eligible and state["supply_state"] not in expandable_states:
+                eligible, rejection = False, f"supply_{state['supply_state']}"
         if eligible:
             logger.info(
                 "frontier-eligible edge: %s --%s--> %s docs=%d status=%s",
@@ -351,6 +363,7 @@ def aggregate_edge_support(
                 "frontier_rejection_reason": rejection,
                 "has_supporting_conflict": key in contradicting_edge_keys,
                 "updated_at": _utcnow(),
+                **state,
             }
         )
     frame = pd.DataFrame(rows_out, columns=EDGE_SUPPORT_COLUMNS)

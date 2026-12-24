@@ -27,6 +27,7 @@ from ..documents import normalize_url
 from ..names import normalization_key
 from ..expansion.telemetry import classify_fetch_error
 from ..kg.resolve import identity_plausible
+from ..kg.temporal import publication_date
 from . import PROVIDERS, SOURCE_TYPES
 from . import manifest as mf
 from .base import TITLE_SNIPPET, SearchResult, build_client, fetch_article_text, request_error
@@ -345,6 +346,7 @@ def document_kwargs_from_result(result: SearchResult) -> dict:
         "tier": result.tier,
         "publisher_name": result.publisher_name,
         "publisher_url": result.publisher_url,
+        "published_at": publication_date(result.published, result.retrieved_at),
     }
 
 

@@ -70,8 +70,8 @@ There is no per-document cap on facts. Prompt 1 extracts everything the usable t
 evidences within the static ontology, so one document may yield two entities and one
 relation, or a dozen entities and several relations. Long documents are split by the
 configured chunking; after chunks are combined, repeated entities and facts collapse (a
-fact id is derived from document plus canonical endpoints plus relation), and evidence is
-retained.
+fact id is derived from document, canonical endpoints, relation, evidence sentence and
+reported event), and evidence is retained.
 
 ## When a fact is accepted
 
@@ -124,10 +124,43 @@ After Prompt 1 and Prompt 2, four things happen and nothing else:
    persistent frontier when its tier is within `max_tier`.
 
 **MERGE means "do not duplicate canonical nodes and edges". It does not mean "update the
-real world".** V1 performs no temporal updates: no supplier-status changes, no contract
-termination detection, no edge or node deletion, no relationship replacement, no periodic
-monitoring. If an older document says CATL supplies BMW and a newer one reports the
-agreement ended, V1 records both as evidence and changes nothing structurally.
+real world".** No edge, node or sentence is ever deleted or overwritten. If an older
+document says CATL supplies BMW and a newer one reports the agreement ended, both stay as
+evidence, and the state of the relation is computed from them as described next.
+
+## Supply relations over time
+
+Each accepted `suppliesTo` fact records what its sentence says: `supply_status` (`active`,
+`started`, `planned_start`, `renewed`, `planned_end`, `ended`, `past_only`, or `uncertain`
+when the extractor and the judge read an ending differently), the event date as written and
+as a first/last day, and the publication date of the document. The evidence is always the
+complete source sentence, taken from the document by code; the model's own quote is kept in
+`original_evidence`.
+
+`schain/kg/temporal.py` then computes the state of each relation as of one day
+(`temporal.as_of`, today by default). The models never decide it:
+
+| State | Meaning |
+|---|---|
+| `active` | supply is stated and no explicit ending outweighs it |
+| `ending` | an end is announced and that day has not passed |
+| `ended` | a source states the end of the whole relation |
+| `planned` | agreed or selected, deliveries not reported yet |
+| `contested` | sources disagree after an ending |
+| `uncertain` | only unclear evidence, or a planned end has passed without confirmation |
+
+- Silence never ends a relation. It stays `active` with a `last_confirmed` date.
+- Events are ordered by event date, else publication date, never by discovery order.
+- The end of one product or contract does not end the relation, and a new supplier does not
+  replace an old one unless the text says so.
+- A renewal or restart after an ending reopens the relation.
+- An undated document supports the relation but leaves `last_confirmed` empty.
+
+`edge_support.parquet` and each exported `suppliesTo` edge (`temporal`) carry the state,
+its reason, `since`, `end_date`, `last_confirmed` and `needs_review`. Suppliers whose state
+is not in `temporal.expandable_states` stay in the graph but are not searched further.
+Neo4j relationships carry the status and dates of each sentence in `evidence_records`, not
+the computed state.
 
 ## Resume, document by document
 

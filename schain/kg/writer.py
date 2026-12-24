@@ -110,6 +110,7 @@ def merge_relationships(
                 "canonical_source_url", "retrieval_url", "model",
                 "validation_status", "ontology_valid", "evidence_validated",
                 "evidence_quote_grounded", "direction_explicit",
+                "supply_status", "event_date", "event_start", "event_end", "published_at",
             )
         }
         row["evidence_record"] = json.dumps(
@@ -197,6 +198,7 @@ def facts_to_graph_rows(
                         "fact_id", "chunk_index", "source_url", "canonical_source_url",
                         "retrieval_url", "model", "validation_status", "ontology_valid",
                         "evidence_validated", "evidence_quote_grounded", "direction_explicit",
+                        "supply_status", "event_date", "event_start", "event_end", "published_at",
                     )
                 },
             }

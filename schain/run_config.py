@@ -16,7 +16,7 @@ import os
 import re
 import sqlite3
 import subprocess
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -42,7 +42,7 @@ def _safe(value: Any) -> Any:
         return {str(k): _safe(v) for k, v in value.items() if not _PRIVATE.search(str(k))}
     if isinstance(value, (list, tuple)):
         return [_safe(v) for v in value]
-    if isinstance(value, Path):
+    if isinstance(value, (Path, date)):
         return str(value)
     if isinstance(value, str) and value.startswith(("http://", "https://")):
         parts = urlsplit(value)
@@ -59,7 +59,7 @@ def _policy_hash(config: dict[str, Any]) -> str | None:
 def _safe_config(config: dict[str, Any]) -> dict[str, Any]:
     safe = _safe({key: config[key] for key in (
         "seeds", "expansion", "runtime", "llm", "concurrency", "ingest",
-        "validation", "source_reputation", "verification",
+        "validation", "source_reputation", "verification", "temporal",
     ) if key in config})
     safe["ontology"] = _safe(load_ontology(config))
     if config.get("llm", {}).get("provider") == "local" and os.environ.get("SCHAIN_VLLM_MODEL"):

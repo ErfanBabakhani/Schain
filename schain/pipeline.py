@@ -35,7 +35,7 @@ from .config import neo4j_settings, storage_dir, storage_path
 from .documents import append_raw_jsonl, upsert_normalized_parquet
 from .kg.extract import extract_graph
 from .kg.facts import (
-    candidate_fact_id_for_audit, document_provenance, is_expansion_relevant_fact,
+    candidate_fact_id, document_provenance, is_expansion_relevant_fact,
     extraction_relationship_id, facts_for_document, graph_to_facts,
     upsert_facts_parquet,
 )
@@ -784,7 +784,7 @@ def process_document(
                             origin_entity=origin_entity,
                         ),
                     )
-                    candidate_id = candidate_fact_id_for_audit(
+                    candidate_id = candidate_fact_id(
                         str(list_row.get("doc_id") or ""),
                         str(list_row.get("subject_id") or ""),
                         str(list_row.get("relation") or ""),

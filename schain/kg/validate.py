@@ -6,7 +6,6 @@ Source reputation is informational and never gates acceptance.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re
@@ -23,13 +22,16 @@ from ..config import storage_path
 from ..checkpoint import atomic_write_parquet
 from ..names import canonical_id, normalization_key
 from .entity_types import company_type_hint
-from .facts import FACT_COLUMNS, fact_id, is_expansion_relevant_fact
+from .facts import (
+    FACT_COLUMNS, candidate_fact_id, event_key, is_expansion_relevant_fact, row_fact_id,
+)
 from .relation_evidence import (
     check_supplies_to_direction,
     lexical_relation_gate,
     load_relation_evidence,
     render_relation_policy,
 )
+from .temporal import CLOSED, parse_event_date, settle_status, text_of
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +45,14 @@ REJECTED_COLUMNS = [
     "rejection_stage", "rejection_reason",
     "repair_attempted", "repair_result",
     "model", "created_at",
+    "extracted_status", "judged_status", "judged_scope",
+    "event_phrase", "event_date", "published_at",
 ]
+
+_TIME_COLUMNS = (
+    "supply_status", "extracted_status", "judged_status", "judged_scope",
+    "event_phrase", "event_date", "event_start", "event_end",
+)
 
 # FACT_COLUMNS already includes the additive quality/provenance fields.
 QUALITY_FACT_COLUMNS = list(FACT_COLUMNS)
@@ -124,11 +133,6 @@ Candidates:
 Return JSON only:
 {{"results": [{{"candidate_fact_id": "...", "decision": "supports|contradicts|unclear"}}]}}
 """
-
-
-def candidate_fact_id(doc_id: str, subject_id: str, relation: str, object_id: str, evidence: str) -> str:
-    payload = "|".join([doc_id, subject_id, relation, object_id, evidence or ""])
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def ontology_patterns(ontology: dict[str, Any]) -> set[tuple[str, str, str]]:
@@ -239,7 +243,7 @@ def _reject_row(row: dict[str, Any], stage: str, reason: str, repair_attempted: 
     return {
         "candidate_fact_id": row.get("candidate_fact_id") or candidate_fact_id(
             row.get("doc_id", ""), row.get("subject_id", ""), row.get("relation", ""),
-            row.get("object_id", ""), row.get("evidence", ""),
+            row.get("object_id", ""), row.get("evidence", ""), event_key(row),
         ),
         "doc_id": row.get("doc_id"),
         "chunk_index": row.get("chunk_index"),
@@ -264,6 +268,10 @@ def _reject_row(row: dict[str, Any], stage: str, reason: str, repair_attempted: 
         "repair_result": repair_result,
         "model": row.get("model"),
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        **{key: row.get(key) for key in (
+            "extracted_status", "judged_status", "judged_scope",
+            "event_phrase", "event_date", "published_at",
+        )},
     }
 
 
@@ -490,13 +498,86 @@ def normalize_evidence_text(value: Any) -> str:
     return " ".join(unicodedata.normalize("NFKC", str(value or "")).split())
 
 
+_SENTENCE_GAP = re.compile(r"(?<=[.!?])\s+|\s*[\r\n]+\s*")
+_TITLE_END = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|St|No|Nos|vs|e\.g|i\.e)\.$|(?<![\w.])[A-Z]\.$")
+_COMPANY_END = re.compile(r"\b(?:Inc|Ltd|Co|Corp|Bros|approx|U\.S|U\.K)\.$")
+_COMPANY_TAIL = re.compile(r"[a-z,&]|(?:Ltd|Limited|Inc|LLC|KG|KGaA)\b")
+# A longer "sentence" is a table or text without punctuation, not a sentence.
+_MAX_SENTENCE_CHARS = 600
+_CONTEXT_SENTENCES = 2
+
+
 def _source_passages(source: str) -> list[str]:
-    """Return source substrings at sentence/newline boundaries without rewriting them."""
-    return [
-        part.strip()
-        for part in re.split(r"(?<=[.!?])\s+|[\r\n]+", source or "")
-        if part.strip()
-    ]
+    """Source sentences and lines, unchanged.
+
+    "Co. Limited" and a line that a PDF wrapped in mid-sentence are not boundaries.
+    """
+    source = source or ""
+    passages: list[str] = []
+    start = 0
+    for gap in _SENTENCE_GAP.finditer(source):
+        before, after = source[start:gap.start()], source[gap.end():gap.end() + 8]
+        lines = gap.group().count("\n")
+        if lines < 2 and (
+            _TITLE_END.search(before)
+            or (_COMPANY_END.search(before) and _COMPANY_TAIL.match(after))
+            or (lines and after[:1].islower() and not before.endswith((".", "!", "?", ":", ";")))
+        ):
+            continue
+        passages.append(before)
+        start = gap.end()
+    passages.append(source[start:])
+    return [passage.strip() for passage in passages if passage.strip()]
+
+
+def _sentence_around(quote: str, sentences: list[str]) -> tuple[Optional[str], str]:
+    """The complete source sentence that contains ``quote``, and it with its neighbours.
+
+    ``quote`` and ``sentences`` are normalized. A model may cut "until 2015" off a quote;
+    the sentence comes from the source, so nothing can be missing.
+    """
+    if quote in sentences:
+        first = last = sentences.index(quote)
+    else:
+        begin = " ".join(sentences).find(quote)
+        if not quote or begin < 0:
+            return None, ""
+        first = last = None
+        position = 0
+        for index, sentence in enumerate(sentences):
+            stop = position + len(sentence)
+            if first is None and begin <= stop:
+                first = index
+            if begin + len(quote) <= stop:
+                last = index
+                break
+            position = stop + 1
+    context = " ".join(sentences[max(0, first - _CONTEXT_SENTENCES):last + 1 + _CONTEXT_SENTENCES])
+    return " ".join(sentences[first:last + 1]), context
+
+
+def _settle_time(row: dict[str, Any], source_text: Optional[str]) -> None:
+    """Fix what an accepted supply fact says about time, from both models' readings."""
+    published = parse_event_date(row.get("published_at"))
+    published_day = published[0] if published else None
+    # A year that is neither in the text nor the year of publication was made up.
+    known = f"{source_text.casefold()} {text_of(row.get('published_at'))}" if source_text else None
+    row["event_date"], period = None, None
+    for text in (row.pop("_extracted_date", None), row.pop("_judged_date", None)):
+        text = text_of(text)
+        years = re.findall(r"(?:19|20)\d\d", text)
+        if not text or (known is not None and not all(
+            part in known for part in (years or [text.casefold()])
+        )):
+            continue
+        row["event_date"] = text
+        period = parse_event_date(text, published_day)
+        break
+    row["event_start"] = period[0].isoformat() if period else None
+    row["event_end"] = period[1].isoformat() if period else None
+    row["supply_status"] = row.get("supply_status") or settle_status(
+        text_of(row.get("extracted_status")) or None, text_of(row.get("judged_status")) or None,
+    )
 
 
 def _surface_present(passage: str, values: list[Any]) -> bool:
@@ -536,6 +617,7 @@ def recover_evidence_quote(
         and _surface_present(model_evidence, object_forms)
     ):
         return None, "model_evidence_missing_endpoints"
+    claims_ending = text_of(row.get("extracted_status")) in CLOSED | {"planned_end"}
     candidates: list[tuple[float, str]] = []
     for passage in _source_passages(document_text):
         if not _surface_present(passage, subject_forms):
@@ -545,7 +627,8 @@ def recover_evidence_quote(
         # Recovery is deliberately stricter than ordinary lexical screening.  A
         # passage containing an explicit negative must never be used to repair a
         # positive assertion, even if it also contains the expected verb/endpoints.
-        if re.search(
+        # "A no longer supplies B" is what a claimed ending looks like, not a denial.
+        if not claims_ending and re.search(
             r"\b(?:not|never|neither|no longer|doesn't|does not|do not|did not|"
             r"isn't|is not|are not|was not|were not|won't|will not|cannot|can't)\b",
             normalize_evidence_text(passage).casefold(),
@@ -597,6 +680,7 @@ def validate_facts_frame(
 
     # Normalize once per document; whitespace variation from PDF/text splitting is harmless.
     source_text = normalize_evidence_text(document_text) if document_text is not None else None
+    sentences = [normalize_evidence_text(part) for part in _source_passages(document_text or "")]
     require_quote = evidence_cfg.get("require_source_quote", True)
     recovery_enabled = evidence_cfg.get("recover_source_quote", True)
 
@@ -647,6 +731,7 @@ def validate_facts_frame(
             str(row.get("relation") or ""),
             str(row.get("object_id") or ""),
             str(row.get("evidence") or ""),
+            event_key(row),
         )
         if audit is not None:
             audit.emit(
@@ -673,6 +758,8 @@ def validate_facts_frame(
         if row.get("direction_explicit") is None:
             row["direction_explicit"] = None
         # Never inherit stale validation assertions from an input frame.
+        row.update(supply_status=None, judged_status=None, judged_scope=None,
+                   _extracted_date=row.get("event_date"))
         row["ontology_valid"] = is_ontology_valid(
             str(row.get("subject_type")), str(row.get("relation")),
             str(row.get("object_type")), ontology,
@@ -723,14 +810,7 @@ def validate_facts_frame(
             row["evidence_repair_status"] = "succeeded"
             row["evidence_repair_reason"] = recovery_reason
             row["validation_status"] = "repaired"
-            row["fact_id"] = fact_id(
-                str(row.get("doc_id") or ""),
-                str(row.get("subject_id") or ""),
-                str(row.get("relation") or ""),
-                str(row.get("object_id") or ""),
-                recovered,
-                row.get("chunk_index"),
-            )
+            row["fact_id"] = row_fact_id(row)
             if audit is not None:
                 audit.emit(
                     "grounding_checked",
@@ -775,6 +855,19 @@ def validate_facts_frame(
         evidence_repaired = row["evidence_repair_status"] == "succeeded"
         repaired = evidence_repaired
 
+        # Evidence is always the complete source sentence; the model's own quote stays in
+        # original_evidence.
+        row["_context"] = ""
+        if row["evidence_quote_grounded"]:
+            quote_now = normalize_evidence_text(row["evidence"])
+            sentence, row["_context"] = _sentence_around(quote_now, sentences)
+            if (
+                sentence and len(sentence) <= _MAX_SENTENCE_CHARS
+                and re.search(r"\w", sentence.replace(quote_now, "", 1))
+            ):
+                row["evidence"] = sentence
+                row["fact_id"] = row_fact_id(row)
+
         # Defense for both the production resolver and direct/legacy fact callers.
         type_rejected = False
         for side in ("subject", "object"):
@@ -818,8 +911,7 @@ def validate_facts_frame(
         trace_check(row, "entity_type", executed=True, decision="pass",
                     reason="entity_types_compatible")
         if repaired:
-            row["fact_id"] = fact_id(str(row.get("doc_id") or ""), row["subject_id"],
-                row["relation"], row["object_id"], row.get("evidence"), row.get("chunk_index"))
+            row["fact_id"] = row_fact_id(row)
             row["ontology_valid"] = is_ontology_valid(row["subject_type"], row["relation"],
                                                       row["object_type"], ontology)
 
@@ -887,11 +979,7 @@ def validate_facts_frame(
                     row.get("object_name"), new_relation,
                 )
                 row["relation"] = new_relation
-                row["fact_id"] = fact_id(
-                    str(row.get("doc_id") or ""), str(row.get("subject_id") or ""),
-                    new_relation, str(row.get("object_id") or ""),
-                    str(row.get("evidence") or ""), row.get("chunk_index"),
-                )
+                row["fact_id"] = row_fact_id(row)
                 row["ontology_valid"] = True
                 row["validation_status"] = "repaired"
                 trace_check(
@@ -1009,12 +1097,7 @@ def validate_facts_frame(
                                 direction_reason = "llm_direction_flipped"
                                 row["direction_explicit"] = True
                                 row["validation_status"] = "repaired"
-                                row["fact_id"] = fact_id(
-                                    str(row.get("doc_id") or ""),
-                                    str(row.get("subject_id") or ""), "suppliesTo",
-                                    str(row.get("object_id") or ""),
-                                    str(row.get("evidence") or ""), row.get("chunk_index"),
-                                )
+                                row["fact_id"] = row_fact_id(row)
                                 row["expansion_relevant"] = is_expansion_relevant_fact(
                                     relation="suppliesTo",
                                     object_id=str(row.get("object_id") or ""),
@@ -1141,6 +1224,11 @@ def validate_facts_frame(
                     _reject_row(row, "evidence", "evidence_contradicts")
                 )
 
+    for row in accepted_rows:
+        if row.get("relation") == "suppliesTo":
+            _settle_time(row, source_text)
+        else:
+            row.update(dict.fromkeys(_TIME_COLUMNS))
     accepted = pd.DataFrame(accepted_rows)
     if not accepted.empty:
         for column in QUALITY_FACT_COLUMNS:
