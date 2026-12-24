@@ -104,6 +104,8 @@ validation:
 temporal:
   # Compute states as of this day (YYYY-MM-DD) and ignore later news; null = today.
   as_of: null
+  # What was known on that day: "published" (default) or "observed" by this system.
+  known_by: published
   # Only suppliers in these states are expanded. "ended" and "uncertain" are kept in the
   # graph with their evidence but are not searched further.
   expandable_states: [active, ending, planned, contested]

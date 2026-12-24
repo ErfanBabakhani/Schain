@@ -1,0 +1,274 @@
+"""UPDATE mode: bring a stored graph to a new day.
+
+Documents read before are not given to a model again. New documents, a targeted search for
+known relations and the search for new companies are each optional. Then every state is
+computed again as of the day, and the week gets its own folder. The same week with the same
+input adds nothing.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any, Optional
+
+from .. import state
+from ..checkpoint import atomic_write_json
+from ..config import resolve_path, seed_entities, storage_path
+from ..documents import make_document
+from ..expansion.frontier import seed_frontier
+from ..hybrid import link_documents_to_customers, public_companies, withheld_companies
+from ..ingest import run_ingest
+from ..kg.support import refresh_edge_support
+from ..pipeline import process_document, store_relation_states
+from ..run_config import snapshot_path
+from ..sources.base import SearchResult, build_client
+from ..sources.origin import origin_name_variants
+from ..sources.retrieve import (
+    PROVIDERS, _add_full_text, _company_aliases, _run_query, append_search_results,
+    document_kwargs_from_result, enrich_search_results, load_search_results, mentions_entity,
+)
+from .research import rank_relations
+from .snapshot import relation_rows, write_week
+from .versions import file_key, keep_first_dates, missing_from_list, register_version, url_key
+
+logger = logging.getLogger(__name__)
+
+
+def run_update(
+    config: dict[str, Any], connection, llm, ontology: dict[str, Any], driver=None, *,
+    day: date, input_path: Optional[Path] = None, searches: int = 0, discover: bool = False,
+    document_date: Optional[str] = None, checkpoint_manager=None, judge_llm=None,
+) -> dict[str, Any]:
+    if day > datetime.now(timezone.utc).date():
+        raise ValueError(f"--as-of {day} is in the future")
+    config.setdefault("temporal", {})["as_of"] = day.isoformat()
+    settings = config.get("weekly") or {}
+    folder = resolve_path(settings.get("output", "outputs/weekly")) / day.isoformat()
+    summary: dict[str, Any] = {"as_of": day.isoformat(), "folder": str(folder), "documents_failed": 0}
+    details: dict[str, Any] = {"missing_from_lists": [], "searched": [], "not_searched_private": []}
+
+    _restore_run(config, connection, ontology)
+    if input_path is not None:
+        ingest = _read_documents(config, connection, llm, ontology, driver, Path(input_path), day,
+                                 document_date, checkpoint_manager, judge_llm, details)
+        summary["ingest"] = ingest
+        summary["documents_failed"] += ingest["documents_failed"]
+    _settle(config, connection)
+
+    if searches:
+        failed = _search_again(config, connection, llm, ontology, driver, folder, day, searches,
+                               judge_llm, details)
+        summary["documents_failed"] += failed
+        _settle(config, connection)
+    if discover:
+        from ..expansion.loop import run_expand
+        expand = run_expand(
+            config, connection, llm, ontology, driver, checkpoint_manager=checkpoint_manager,
+            judge_llm=judge_llm,
+            withheld_companies=lambda: set(withheld_companies(config, connection, ontology)))
+        summary["discover"] = {key: expand.get(key) for key in (
+            "documents_processed", "documents_failed", "facts", "stop_reason")}
+        summary["documents_failed"] += int(expand.get("documents_failed") or 0)
+        _settle(config, connection)
+
+    changes = write_week(config, folder, day, details)
+    if driver is not None:
+        summary["relation_states"] = store_relation_states(driver, config)
+    summary["changes"] = {name: len(changes[name]) for name in (
+        "new_relations", "changed_relations", "changed_products", "missing_from_lists", "searched")}
+    summary["graph_export"] = str(folder / "graph.json")
+    summary["completion"] = {"complete": summary["documents_failed"] == 0, "export_success": True}
+    return summary
+
+
+def _restore_run(config: dict[str, Any], connection, ontology: dict[str, Any]) -> None:
+    """Take the seeds of the stored run, unless the user named some."""
+    path = snapshot_path(config)
+    if path.exists():
+        saved = json.loads(path.read_text(encoding="utf-8")).get("effective_config") or {}
+        config["ingest"] = saved.get("ingest", config.get("ingest"))
+        if not seed_entities(config):
+            config["seeds"] = saved.get("seeds") or {}
+    if seed_entities(config):
+        seed_frontier(connection, config, ontology)
+    if not (config.get("hybrid") or {}).get("search_private_names", False):
+        # A spelling found only in the documents must not reach a query.
+        config.setdefault("expansion", {}).setdefault("retrieval", {})["alias_query_max"] = 0
+
+
+def _settle(config: dict[str, Any], connection) -> None:
+    """Dates of repeated sentences, the customers of new files, then all states and tiers."""
+    keep_first_dates(config, connection)
+    if not link_documents_to_customers(config, connection):
+        refresh_edge_support(config)
+
+
+def _read_documents(
+    config, connection, llm, ontology, driver, target: Path, day: date,
+    document_date: Optional[str], checkpoint_manager, judge_llm, details: dict[str, Any],
+) -> dict[str, Any]:
+    lists: list[tuple[dict[str, Any], str, bool]] = []
+
+    def prepare(document: dict[str, Any], path: Path) -> Optional[dict[str, Any]]:
+        table = document.get("_table")
+        # An undated list describes the week it was handed in. An undated text may be old.
+        document["published_at"] = document.get("published_at") or document_date or (
+            day.isoformat() if table else None)
+        document, previous = register_version(document, file_key(path, target), config, connection, day)
+        if table and previous:
+            lists.append((document, previous, bool(table[1].get("complete"))))
+        return document
+
+    summary = run_ingest(config, connection, llm, ontology, driver, target,
+                         checkpoint_manager=checkpoint_manager, judge_llm=judge_llm, prepare=prepare)
+    for document, previous, complete in lists:
+        details["missing_from_lists"] += missing_from_list(config, document, previous, complete)
+    return summary
+
+
+# --- targeted search -------------------------------------------------------------------
+
+
+def _seeds(connection) -> list[str]:
+    return [row["entity_key"] for row in
+            connection.execute("SELECT entity_key FROM frontier WHERE tier = 0").fetchall()]
+
+
+def _plan(
+    config: dict[str, Any], connection, ontology: dict[str, Any], folder: Path, day: date,
+    searches: int, details: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """The relations to search this week. Kept in a file, so a rerun asks the same ones."""
+    path = folder / "searches.json"
+    plan = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    rows = relation_rows(config)
+    if not (config.get("hybrid") or {}).get("search_private_names", False):
+        # A search tells the provider that these two companies are connected.
+        public = public_companies(config, ontology) | set(_seeds(connection))
+        private = [row for row in rows if not {row["subject_id"], row["object_id"]} <= public]
+        details["not_searched_private"] = [
+            {"supplier": row["subject_name"], "customer": row["object_name"]} for row in private]
+        hidden = {row["edge_key"] for row in private}
+        rows = [row for row in rows if row["edge_key"] not in hidden]
+    checked = {key: date.fromisoformat(value) for key, value in
+               state.relation_checks(connection, day.isoformat()).items()}
+    planned = {item["edge_key"] for item in plan}
+    for row in rank_relations(rows, day, seeds=_seeds(connection), checked=checked):
+        if len(plan) >= searches:
+            break
+        if row["edge_key"] not in planned:
+            plan.append({key: row[key] for key in (
+                "edge_key", "subject_id", "subject_name", "object_id", "object_name",
+                "supply_state", "priority", "priority_parts")})
+    atomic_write_json(path, plan)
+    return plan[:searches]
+
+
+def _search_again(
+    config, connection, llm, ontology, driver, folder: Path, day: date, searches: int,
+    judge_llm, details: dict[str, Any],
+) -> int:
+    folder.mkdir(parents=True, exist_ok=True)
+    limit = int((config.get("weekly") or {}).get("documents_per_relation", 3))
+    failed = 0
+    for item in _plan(config, connection, ontology, folder, day, searches, details):
+        tier = connection.execute(
+            "SELECT tier FROM frontier WHERE entity_key = ?", (item["object_id"],)).fetchone()
+        tier = int(tier["tier"]) if tier else None
+        read = new = 0
+        results, complete = asyncio.run(_find_reports(config, connection, item, tier, day))
+        for result in results:
+            if read >= limit:
+                break
+            try:
+                document = make_document(result.document_text(), **document_kwargs_from_result(result))
+            except ValueError:
+                continue
+            document, _ = register_version(document, url_key(document), config, connection, day)
+            if document is None:
+                continue
+            read += 1
+            try:
+                outcome = process_document(
+                    document, config, connection, llm, ontology, driver,
+                    origin_entity=item["object_id"], tier=tier, judge_llm=judge_llm)
+                new += not outcome["skipped"]
+            except Exception as error:  # noqa: BLE001 - one bad page must not stop the week
+                logger.error("document %s failed: %s", document["doc_id"], error)
+                failed += 1
+        if complete:
+            state.record_relation_check(connection, item["edge_key"], day.isoformat())
+        details["searched"].append({
+            "supplier": item["subject_name"], "customer": item["object_name"],
+            "priority": round(item["priority"], 3), "priority_parts": item["priority_parts"],
+            "search_complete": complete, "documents_read": read, "new_documents": new})
+    return failed
+
+
+async def _find_reports(
+    config: dict[str, Any], connection, item: dict[str, Any], tier: Optional[int], day: date,
+) -> tuple[list[SearchResult], bool]:
+    """Reports that name both companies and were out by ``day``, newest first.
+
+    One neutral query and one about an ending, so that the search does not only look for
+    the end of a relation. The second value is False when a provider failed.
+    """
+    settings = config.get("weekly") or {}
+    sources = (config.get("expansion") or {}).get("sources") or {}
+    concurrency = config.get("concurrency") or {}
+    retrieval = (config.get("expansion") or {}).get("retrieval") or {}
+    semaphore = asyncio.Semaphore(max(1, concurrency.get("retrieval", 8)))
+    path = storage_path(config, "search_results")
+    aliases = _company_aliases(config)
+    # The week is part of the key: next week the same words are a new search.
+    key = f"{item['edge_key']}@{day.isoformat()}"
+    cached, found, complete = [], [], True
+    async with build_client(concurrency.get("http_timeout_seconds", 20)) as client:
+        for template in settings.get("queries") or []:
+            query = template.format(supplier=item["subject_name"], customer=item["object_name"])
+            for provider in settings.get("providers") or []:
+                options = sources.get(provider) or {}
+                if provider not in PROVIDERS or not options.get("enabled", False):
+                    continue
+                sid = state.search_id(key, tier or 0, provider, query)
+                if state.search_completed(connection, sid):
+                    cached.append(sid)
+                    continue
+                try:
+                    batch = await _run_query(client, semaphore, provider, query, int(
+                        settings.get("results_per_query", 10)), options, item["object_id"], tier, sid)
+                except Exception as error:  # noqa: BLE001 - the other providers still count
+                    logger.warning("%s failed for %s: %s", provider, query, error)
+                    state.record_search(connection, sid, key, tier or 0, provider, query,
+                                        state.FAILED, error=str(error))
+                    complete = False
+                    continue
+                append_search_results(batch, path)
+                state.record_search(connection, sid, key, tier or 0, provider, query,
+                                    state.DONE, len({result.url for result in batch}))
+                found += batch
+        results = _on_time(load_search_results(path, cached) + found, day)
+        await _add_full_text(
+            client, semaphore, results, sources,
+            max_title_lookups=int(retrieval.get("max_title_lookups_per_entity", 3)))
+        await enrich_search_results(results, config, client=client)
+        append_search_results(results, path)
+    names = [(item[side], origin_name_variants(item[side], aliases))
+             for side in ("subject_name", "object_name")]
+    return [result for result in results if all(
+        mentions_entity(result.document_text(), name, variants) for name, variants in names)], complete
+
+
+def _on_time(results: list[SearchResult], day: date) -> list[SearchResult]:
+    """One result per address, without anything that may be from after ``day``."""
+    today = datetime.now(timezone.utc).date()
+    kept: dict[str, tuple[str, SearchResult]] = {}
+    for result in results:
+        published = document_kwargs_from_result(result)["published_at"]
+        if published is None and day < today or published and published > day.isoformat():
+            continue
+        kept.setdefault(result.canonical_source_url or result.url, (published or "", result))
+    return [result for _, result in sorted(kept.values(), key=lambda pair: pair[0], reverse=True)]

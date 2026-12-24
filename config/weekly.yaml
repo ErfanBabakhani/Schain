@@ -1,0 +1,21 @@
+# UPDATE mode: bring the graph of a HYBRID run to a new day.
+#
+#   python -m schain update --as-of 2026-12-24 --input new_docs/ --search 10
+#
+# It continues on the checkpoint of hybrid.yaml. Without --search and --discover nothing is
+# sent to the internet.
+
+include:
+  - config/hybrid.yaml
+
+mode: update
+
+weekly:
+  output: outputs/weekly           # one folder per week
+  # The search for known relations (--search N relations per week).
+  providers: [google_news, general_web]
+  queries:
+    - '"{supplier}" "{customer}" supply'
+    - '"{supplier}" "{customer}" supply ends OR cancelled OR replaced OR suspended OR terminated'
+  results_per_query: 10
+  documents_per_relation: 3        # read at most this many per relation, newest first

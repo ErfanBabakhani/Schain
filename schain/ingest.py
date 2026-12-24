@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from . import state
 from .documents import iter_input_files, load_document
@@ -181,8 +181,12 @@ def run_ingest(
     input_path: Optional[Path] = None,
     checkpoint_manager=None,
     judge_llm=None,
+    prepare: Optional[Callable[[dict[str, Any], Path], Optional[dict[str, Any]]]] = None,
 ) -> dict[str, Any]:
-    """Ingest every matching input document and return aggregate run metrics."""
+    """Ingest every matching input document and return aggregate run metrics.
+
+    ``prepare`` sees each document first and returns None when there is nothing to read.
+    """
     ingest_config = config.get("ingest", {})
     target = Path(input_path or ingest_config.get("input", "data/corpus"))
     patterns = ingest_config.get("file_patterns", ["*.txt", "*.md", "*.pdf", "*.docx", "*.xlsx", "*.csv"])
@@ -196,6 +200,10 @@ def run_ingest(
     audit = config.get("_audit_trace")
     for path in files:
         document = _load_input(path, audit, summary, ingest_config.get("document_date"))
+        if document is not None and prepare is not None:
+            document = prepare(document, path)
+            if document is None:
+                summary["documents_skipped"] += 1
         if document is None:
             continue
         document_summary = _run_document(

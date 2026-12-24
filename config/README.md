@@ -10,6 +10,7 @@ base.yaml                                   shared: model, storage, validation, 
 └── expansion.yaml                          EXPAND: seeds, tiers, retrieval, query templates
     ├── smoke.yaml                          few-minute end-to-end check (own data dir)
     ├── hybrid.yaml                         HYBRID: your documents, then the web (own data dir)
+    │   └── weekly.yaml                     UPDATE: the same data, brought to a new day
     ├── colab_professor_expand.yaml         single Colab runtime, saving to Neo4j
     ├── distributed_neon_expand.yaml        many workers, one PostgreSQL experiment
     └── deep_discovery.yaml                 high-recall profile (versioned)

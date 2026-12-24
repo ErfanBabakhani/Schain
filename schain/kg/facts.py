@@ -55,6 +55,9 @@ FACT_COLUMNS = [
     "change", "change_date",
     "extracted_item", "judged_item", "extracted_change", "judged_change",
     "extracted_change_date", "judged_change_date",
+    # The day SChain first had the document, and the first document of the same source
+    # when this one is a later version of it.
+    "observed_on", "version_of",
 ]
 
 
@@ -155,7 +158,7 @@ def document_provenance(document: dict[str, Any]) -> dict[str, Any]:
                 "canonical_source_url", "source_domain", "source_known", "source_class",
                 "source_base_score", "source_effective_score", "content_source",
                 "source_group_id", "provider", "query", "origin_entity", "tier",
-                "published_at",
+                "published_at", "observed_on", "version_of",
             )
         },
     }

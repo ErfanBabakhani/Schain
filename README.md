@@ -55,6 +55,7 @@ On a GPU server, `./scripts/server_run.sh smoke` does all of this in one command
 | **Smoke check** | `python -m schain expand --config config/smoke.yaml` | verifying a setup end to end in minutes |
 | **Ingest** | `python -m schain ingest --input path/to/docs` | `.txt`, `.md` and `.pdf` files you already have |
 | **Hybrid** | `python -m schain hybrid --input path/to/docs --seed "Company"` | your documents first, then the web around them; says what the web confirmed, added or changed |
+| **Update** | `python -m schain update --as-of 2026-12-24 --input new_docs/ --search 10` | every week: new documents and a targeted search, new states, a folder with what changed |
 | **Expand** | `python -m schain expand` | the main experiment: discover suppliers of the configured seeds |
 | **Deep discovery** | `python -m schain expand --config config/deep_discovery.yaml` | high-recall expansion with larger budgets |
 | **Colab** | `python -m schain expand --config config/colab_professor_expand.yaml --save` | one Colab runtime, saving to Neo4j |
@@ -69,7 +70,8 @@ Google Colab. Resume is the default: rerun the same command to continue.
 | `--restart` | clear this experiment's checkpoints and generated data, then start fresh (Neo4j is never touched) |
 | `--max-tier N` · `--max-documents N` | override depth or the per-run ceiling of web documents (expand, hybrid) |
 | `--seed NAME` | explicit seed override, repeatable (expand); the company to start from (hybrid) |
-| `--document-date YYYY-MM-DD` | date of the documents, for files that do not state one themselves (ingest, hybrid) |
+| `--document-date YYYY-MM-DD` | date of the documents, for files that do not state one themselves (ingest, hybrid, update) |
+| `--as-of YYYY-MM-DD` · `--search N` · `--discover` | the day of the graph; search again for N known relations; look for new suppliers (update) |
 | `--allow-name NAME` · `--search-private-names` | also search one company, or every company, known only from your documents (hybrid) |
 | `--log-level DEBUG` | more detail per step |
 

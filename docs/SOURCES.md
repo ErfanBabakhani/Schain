@@ -65,3 +65,22 @@ sentence; "cells" joins "battery cells" only when no other product fits; the end
 of one contract does not end the product; when all known products have ended and nobody said that
 the relation has, the relation is `uncertain`; newer news of supply keeps the relation active but
 does not reopen an ended product; a pause holds until normal supply is reported again.
+
+## Weekly graph and its experiments (`schain/weekly/`)
+
+| Part | Source | Use here |
+|---|---|---|
+| Date rule of the baseline "Graphiti-inspired" | [getzep/graphiti](https://github.com/getzep/graphiti), commit `25279ec4`, Apache-2.0, `apply_temporal_invalidation` and `resolve_edge_contradictions` | copied to `graphiti_rule.py`; the changes are listed in the file |
+| Merge of the baseline "ATOM-inspired" | [AuvaLab/itext2kg](https://github.com/AuvaLab/itext2kg), commit `840aba2c`, Apache-2.0, `combine_timestamps` | written again: lists of start, end and observation times. ATOM does not say which time counts, so the last step is ours |
+
+Own rules: what counts as a new version and which day its sentences get; a pair missing from a
+list; the four equal ranks and the network weight of the targeted search; the made-up world and
+all its rates. A contradiction is the same for every rule, an ending of the whole relation. The
+experiments therefore compare rules on identical claims, not Graphiti or ATOM as systems. The
+made-up world does not use the state rules of this project.
+
+What the experiments show so far, on made-up worlds only: on the plain question "does it hold
+today" our rule is not better than the Graphiti-inspired one. It is wrong less often about
+running relations than the rules that find more endings, and it says where it is not sure: of the
+relations it calls contested half are still running, of the uncertain ones about one in six. An
+announced end without a date stays `ending` and is marked for review; half of these have ended.

@@ -4,13 +4,14 @@ Reference for what SChain does to documents and to the graph. Setup and commands
 the [README](../README.md); the frozen V1 scope is in
 [PROJECT_DECISIONS.md](PROJECT_DECISIONS.md).
 
-## The three modes
+## The four modes
 
 | Mode | Input | Path |
 |---|---|---|
 | `INGEST` | documents you already have | normalize → deduplicate → Prompt 1 → Prompt 2 → validation → facts → Neo4j `MERGE` (optional). No search. |
 | `EXPAND` | seed companies | persistent frontier → tier-aware queries → retrieval → relevance and origin filters → Prompt 1 → Prompt 2 → ontology/evidence validation → facts → edge support → valid `suppliesTo` suppliers join the frontier at the next tier → Neo4j `MERGE` (optional), up to `max_tier`. |
 | `HYBRID` | documents you already have, plus the company to start from (`--seed`) | `INGEST`, then `EXPAND` on the same checkpoint. See below. |
+| `UPDATE` | the stored graph, and optionally new documents or a web search | only what is new is read; every state is computed again as of the day. See below. |
 
 ### HYBRID
 
@@ -33,6 +34,37 @@ effort is that of `EXPAND`; the gaps in the documents are reported, not searched
 
 Smoke, deep discovery, Colab and distributed runs are all `EXPAND` with a different
 configuration; see [config/README.md](../config/README.md).
+
+### UPDATE
+
+`python -m schain update --as-of 2026-12-24 --input new_docs/ --search 10` continues the graph
+of a `HYBRID` run. Each source is optional: without `--search` and `--discover` nothing is
+sent to the internet, and without `--input` no document is needed.
+
+1. **New documents.** A document read before is skipped. A file is known by its path inside
+   the input folder and a page by its address. When its text has changed it is read as a new
+   version. A sentence that was already in an older version keeps the day of that version, so
+   an old page with a new footer cannot confirm a relation again. If the page still shows its
+   first date, new sentences get the day on which we saw them.
+2. **Supplier lists.** A pair that is gone from the new version of a list is reported and
+   changes nothing. With `complete: true` in the column file it becomes `uncertain`, never
+   `ended`.
+3. **Search for known relations** (`--search N`). The N relations that need it most get one
+   neutral query and one about an ending. Four ranks count equally: days since the last
+   confirmation or search, place in the network, open doubt, and few sources. The rules on
+   private names are those of `HYBRID`, and both names must be public.
+4. **New companies** (`--discover`) continues the search of `EXPAND`.
+5. **The folder of the week** (`outputs/weekly/<day>/`) holds `graph.json`, the resilience
+   report, `relations.json`, `searches.json`, and `changes.md` / `changes.json` with every
+   change since the week before.
+
+A week without news changes no relation. Running a week again asks the same searches from the
+stored results and adds nothing. The day of the event, of the publication (`published_at`) and
+of our first look (`observed_on`) are stored apart: `temporal.known_by: observed` builds the
+graph as it could have been known here, the default as it could have been known to a reader.
+
+`scripts/weekly_experiments.py` compares the temporal rule with six others, and the targeted
+search with a random one, on made-up worlds with a known truth.
 
 ## Expansion depth
 
@@ -189,17 +221,14 @@ complete source sentence, taken from the document by code; the model's own quote
 `edge_support.parquet` and each exported `suppliesTo` edge (`temporal`) carry the state,
 its reason, `start_date`, `end_date`, `last_confirmed` and `needs_review`. Suppliers whose state
 is not in `temporal.expandable_states` stay in the graph but are not searched further.
-Neo4j relationships carry the status and dates of each sentence in `evidence_records`, not
-the computed state.
+Neo4j relationships carry the status and dates of each sentence in `evidence_records` and,
+written at the end of a run, the computed state with its day (`state_as_of`).
 
 **Products and pauses.** With `temporal.read_products_and_changes: true` both models also say
 what is supplied (`supplied_item`) and whether supply is `paused` or `reduced`. The state of each
 product is kept next to the state of the relation (`products` in `edge_support` and in the graph
 export); the end of one product closes that product only. Off by default, because both prompts
 become longer. Facts from tables carry their product in any case.
-
-After each run the state of every supply relation, with the day it was computed for
-(`state_as_of`), is written onto its edge in Neo4j.
 
 ## Resume, document by document
 
@@ -375,7 +404,7 @@ MATCH ()-[r:suppliesTo]->() RETURN r.evidence, r.source_doc_ids LIMIT 25;
 
 ```text
 schain/
-├── __main__.py             CLI: ingest | expand | hybrid | export | view | analyze | grain | validate | evaluate
+├── __main__.py             CLI: ingest | expand | hybrid | update | export | view | analyze | grain | validate | evaluate
 ├── config.py               config loading, include merge, search-limit precedence
 ├── pipeline.py             the per-document path shared by both modes
 ├── ingest.py               INGEST driver
@@ -400,6 +429,7 @@ schain/
 ├── expansion/              frontier, tier queries, escalation, budgets, the EXPAND loop
 ├── distributed/            PostgreSQL leases, outbox and maintenance for many workers
 ├── analysis/               resilience metrics, disruption tests and their report
+├── weekly/                 UPDATE driver, versions, targeted search, made-up world, experiments
 ├── grain/                  weekly graphs of U.S. grain exports from USDA tables and news
 └── validation/             external reference comparison and gold-set evaluation
 ```

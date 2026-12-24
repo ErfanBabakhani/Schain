@@ -1,0 +1,99 @@
+#!/usr/bin/env python
+"""Run both experiments on the made-up supply world and write one JSON file and one page.
+
+    python scripts/weekly_experiments.py --output outputs/weekly_experiments
+    python scripts/weekly_experiments.py --texts data/synthetic_weeks    # only write the texts
+
+No model, network or GPU is used.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
+from pathlib import Path
+
+from schain.weekly.replay import compare_rules, compare_search, differences
+from schain.weekly.synthetic import World, write_texts
+
+# One world would only show what suits that world, so its main assumptions are varied.
+WORLDS = {
+    "base": {},
+    "slow news": {"delay_days": 45.0},
+    "quiet endings": {"silent": 0.6},
+    "many old texts": {"stale_rate": 0.06},
+    "more misreading": {"misread": 0.10, "doubtful": 0.10},
+}
+FIELDS = {
+    "macro_f1": "macro-F1", "accuracy": "accuracy", "ending_recall": "endings found",
+    "false_ending_rate": "false endings", "median_delay_days": "delay (days)",
+    "unsure_share": "not sure", "accuracy_when_sure": "accuracy when sure",
+}
+
+
+def _one(job: tuple[str, str, int, dict]) -> tuple[str, str, int, dict]:
+    kind, world, seed, options = job
+    settings = replace(World(), **WORLDS[world])
+    run = compare_rules if kind == "rules" else compare_search
+    return kind, world, seed, run(settings, range(seed, seed + 1), **options)
+
+
+def _table(rows: dict[str, dict]) -> str:
+    shown = [field for field in FIELDS if any(row.get(field) for row in rows.values())]
+    lines = ["| method | " + " | ".join(FIELDS[field] for field in shown) + " |",
+             "|---|" + "---:|" * len(shown)]
+    for name, row in rows.items():
+        cells = ["" if not row.get(field) else
+                 f"{row[field]['mean']:.{0 if field.endswith('days') else 3}f}" for field in shown]
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument("--output", type=Path, default=Path("outputs/weekly_experiments"))
+    parser.add_argument("--seeds", type=int, default=20, help="made-up worlds per setting")
+    parser.add_argument("--budget", type=int, default=5, help="relations searched per week")
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--texts", type=Path, default=None, metavar="FOLDER")
+    args = parser.parse_args()
+    if args.texts:
+        count = write_texts(World(relations=40, weeks=26, end_rate=0.015), 0, args.texts)
+        print(f"{count} texts and truth.json in {args.texts}")
+        return 0
+
+    from schain.weekly.replay import _summary
+    jobs = [("rules", world, seed, {}) for world in WORLDS for seed in range(args.seeds)]
+    jobs += [("search", world, seed, {"budget": args.budget})
+             for world in WORLDS for seed in range(args.seeds)]
+    collected: dict[str, dict[str, dict[str, list]]] = {"rules": {}, "search": {}}
+    with ProcessPoolExecutor(args.workers) as pool:
+        for kind, world, _, result in pool.map(_one, jobs, chunksize=2):
+            for name, rows in result["runs"].items():
+                collected[kind].setdefault(world, {}).setdefault(name, []).extend(rows)
+
+    report: dict = {"synthetic": True, "seeds": args.seeds, "worlds": {
+        name: vars(replace(World(), **changes)) for name, changes in WORLDS.items()}}
+    page = ["# Which temporal rule, and which search?", "",
+            f"Made-up worlds, {args.seeds} per setting; no result here is about real companies.",
+            "The rules are compared on identical claims. They are not the systems they are named after.", ""]
+    for kind, title, ours in (("rules", "Temporal rule", "SChain"),
+                              ("search", f"Search for {args.budget} known relations per week", "targeted search")):
+        report[kind] = {}
+        for world, runs in collected[kind].items():
+            gaps = differences(runs, ours, "macro_f1")
+            report[kind][world] = {"methods": _summary(runs), "macro_f1_ours_minus": gaps}
+            page += [f"## {title}: {world}", "", _table(report[kind][world]["methods"]), "",
+                     f"Macro-F1 of {ours} minus: " + "; ".join(
+                         f"{name} {gap['mean']:+.3f} [{gap['low']:+.3f}, {gap['high']:+.3f}]"
+                         for name, gap in gaps.items()), ""]
+    args.output.mkdir(parents=True, exist_ok=True)
+    (args.output / "results.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
+    (args.output / "results.md").write_text("\n".join(page), encoding="utf-8")
+    print("\n".join(page))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

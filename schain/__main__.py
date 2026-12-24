@@ -16,7 +16,7 @@ import argparse
 import csv
 import json
 import logging
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -134,6 +134,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--search-private-names", action="store_true",
         help="search every company in the documents; sends their names to the search providers",
     )
+
+    update = subparsers.add_parser(
+        "update", help="bring a stored graph to a new day and report what changed")
+    add_common(update, "config/weekly.yaml")
+    update.add_argument("--as-of", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD",
+                        help="the day of the graph (default: today); later news is ignored")
+    update.add_argument("--input", type=Path, default=None, help="new documents: file or directory")
+    add_document_date(update)
+    update.add_argument("--search", type=int, default=0, metavar="N",
+                        help="search the web again for the N known relations that need it most")
+    update.add_argument("--discover", action="store_true",
+                        help="also search the web for suppliers of companies not searched yet")
+    add_expansion_overrides(update)
+    update.add_argument("--allow-name", action="append", default=None, metavar="NAME",
+                        help="also search this company, known only from the documents; repeatable")
+    update.set_defaults(search_private_names=False)
 
     validate = subparsers.add_parser(
         "validate", help="compare extracted facts with an external reference dataset"
@@ -338,15 +354,18 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.checkpoint_store is not None:
         config.setdefault("checkpoint_store", {})["directory"] = str(args.checkpoint_store)
         config["checkpoint_store"]["enabled"] = True
-    if getattr(args, "document_date", None):
+    if getattr(args, "document_date", None) and args.mode != "update":
         config.setdefault("ingest", {})["document_date"] = args.document_date.isoformat()
-    if args.mode == "hybrid":
+    if args.mode == "update" and args.restart:
+        logger.error("update continues a stored graph; --restart would delete it")
+        return 2
+    if args.mode in ("hybrid", "update"):
         if args.allow_name:
             allowed = config.setdefault("hybrid", {}).get("allowed_names") or []
             config["hybrid"]["allowed_names"] = [*allowed, *args.allow_name]
         if args.search_private_names:
             config.setdefault("hybrid", {})["search_private_names"] = True
-    if args.mode in ("expand", "hybrid"):
+    if args.mode in ("expand", "hybrid", "update"):
         if args.max_tier is not None:
             config.setdefault("expansion", {})["max_tier"] = args.max_tier
         if args.max_documents is not None:
@@ -365,11 +384,14 @@ def main(argv: Optional[list[str]] = None) -> int:
                 )
         log_effective_expansion_config(config)
         validate_expansion_config(config)
-    if args.mode == "hybrid":
+    if args.mode in ("hybrid", "update"):
         try:
             if str((config.get("state") or {}).get("backend", "sqlite")).casefold() == "postgres":
-                raise ValueError("hybrid runs on the local checkpoint, not on PostgreSQL")
-            validate_hybrid(config, args.input)
+                raise ValueError(f"{args.mode} runs on the local checkpoint, not on PostgreSQL")
+            if args.mode == "hybrid":
+                validate_hybrid(config, args.input)
+            elif args.input is not None and not args.input.exists():
+                raise ValueError(f"input path does not exist: {args.input}")
         except (ValueError, OSError) as error:
             logger.error("%s", error)
             return 2
@@ -445,6 +467,15 @@ def main(argv: Optional[list[str]] = None) -> int:
                 config, connection, llm, ontology, driver, args.input,
                 checkpoint_manager=checkpoint_manager, judge_llm=judge_llm,
             )
+        elif args.mode == "update":
+            from .weekly.update import run_update
+            summary = run_update(
+                config, connection, llm, ontology, driver,
+                day=args.as_of or datetime.now(timezone.utc).date(), input_path=args.input,
+                searches=args.search, discover=args.discover,
+                document_date=args.document_date.isoformat() if args.document_date else None,
+                checkpoint_manager=checkpoint_manager, judge_llm=judge_llm,
+            )
         else:
             summary = run_expand(
                 config, connection, llm, ontology, driver,
@@ -454,7 +485,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             summary["checkpoint_store"] = {
                 **checkpoint_manager.status(), **(checkpoint_status or {}),
             }
-        summary = _attach_graph_export(config, summary, args.mode)
+        if args.mode != "update":       # the graph of a week is already in its folder
+            summary = _attach_graph_export(config, summary, args.mode)
     except LLMGenerationError as error:
         run_error = error
         logger.error(

@@ -13,6 +13,7 @@ role. Columns are never guessed: a wrong guess would turn suppliers into custome
     date: Order date
     date_format: "%d.%m.%Y"
     groups: {port: Loading port}   # for failure scenarios in the analysis
+    complete: true                 # weekly lists: a pair that is gone becomes uncertain
 
 A column can be looked up in another sheet of the same workbook:
 
@@ -35,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 TABLE_SUFFIXES = (".xlsx", ".csv")
 ROLES = ("supplier", "customer", "product", "quantity", "date")
-_KEYS = {*ROLES, "sheet", "header_row", "customer_name", "unit", "date_format", "groups"}
+_KEYS = {*ROLES, "sheet", "header_row", "customer_name", "unit", "date_format", "groups", "complete"}
 _NUMBER = re.compile(r"[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?")
 
 

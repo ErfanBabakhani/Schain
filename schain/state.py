@@ -66,6 +66,20 @@ CREATE TABLE IF NOT EXISTS document_origins (
     PRIMARY KEY (doc_id, entity_key)
 );
 
+CREATE TABLE IF NOT EXISTS source_versions (
+    source_key TEXT NOT NULL,
+    doc_id     TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    last_seen  TEXT NOT NULL,
+    PRIMARY KEY (source_key, doc_id)
+);
+
+CREATE TABLE IF NOT EXISTS relation_checks (
+    edge_key   TEXT NOT NULL,
+    checked_on TEXT NOT NULL,
+    PRIMARY KEY (edge_key, checked_on)
+);
+
 CREATE TABLE IF NOT EXISTS expansion_document_usage (
     doc_id TEXT NOT NULL,
     entity_key TEXT NOT NULL,
@@ -252,8 +266,10 @@ def register_document(
 
     Returns ``(doc_id, is_new)``. ``is_new`` is False when the same content hash or
     normalized URL is already known, which is the document-level deduplication rule.
+    A record with ``version_of`` is a changed text at a known URL, so only its hash counts.
     """
-    existing = find_document(connection, record["content_hash"], record.get("source_url"))
+    url = None if record.get("version_of") else record.get("source_url")
+    existing = find_document(connection, record["content_hash"], url)
     if existing is not None:
         if origin_entity:
             add_document_origin(connection, existing["doc_id"], origin_entity, tier)
@@ -273,6 +289,35 @@ def register_document(
     if origin_entity:
         add_document_origin(connection, record["doc_id"], origin_entity, tier)
     return record["doc_id"], True
+
+
+def source_versions(connection: sqlite3.Connection, source_key: str) -> list[str]:
+    """The documents seen at one address or file name, oldest first."""
+    return [row["doc_id"] for row in connection.execute(
+        "SELECT doc_id FROM source_versions WHERE source_key = ? ORDER BY first_seen, rowid",
+        (source_key,)).fetchall()]
+
+
+def record_source_version(
+    connection: sqlite3.Connection, source_key: str, doc_id: str, day: str,
+) -> None:
+    connection.execute(
+        "INSERT INTO source_versions (source_key, doc_id, first_seen, last_seen) VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(source_key, doc_id) DO UPDATE SET last_seen = max(last_seen, excluded.last_seen)",
+        (source_key, doc_id, day, day))
+    connection.commit()
+
+
+def record_relation_check(connection: sqlite3.Connection, edge_key: str, day: str) -> None:
+    connection.execute("INSERT OR IGNORE INTO relation_checks VALUES (?, ?)", (edge_key, day))
+    connection.commit()
+
+
+def relation_checks(connection: sqlite3.Connection, before: str) -> dict[str, str]:
+    """The last day before ``before`` on which each relation was searched for."""
+    return {row["edge_key"]: row["day"] for row in connection.execute(
+        "SELECT edge_key, max(checked_on) AS day FROM relation_checks "
+        "WHERE checked_on < ? GROUP BY edge_key", (before,)).fetchall()}
 
 
 def set_document_status(

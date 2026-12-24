@@ -88,6 +88,21 @@ def _company_ids(facts: pd.DataFrame) -> set[str]:
     return ids
 
 
+def public_companies(config: dict[str, Any], ontology: dict[str, Any]) -> set[str]:
+    """Companies that a web page names or that the user allowed to search."""
+    facts = load_facts(config)
+    public = (
+        _company_ids(facts[facts.content_source.isin(WEB_SOURCES)]) if not facts.empty else set()
+    )
+    aliases = {
+        str(alias).casefold(): name
+        for alias, name in ((ontology.get("aliases") or {}).get("Company") or {}).items()
+    }
+    for name in (config.get("hybrid") or {}).get("allowed_names") or []:
+        public.add(canonical_id("Company", aliases.get(str(name).casefold(), str(name))))
+    return public
+
+
 def withheld_companies(
     config: dict[str, Any], connection, ontology: dict[str, Any],
 ) -> dict[str, str]:
@@ -100,16 +115,7 @@ def withheld_companies(
     settings = config.get("hybrid") or {}
     if settings.get("search_private_names", False):
         return {}
-    facts = load_facts(config)
-    public = (
-        _company_ids(facts[facts.content_source.isin(WEB_SOURCES)]) if not facts.empty else set()
-    )
-    aliases = {
-        str(alias).casefold(): name
-        for alias, name in ((ontology.get("aliases") or {}).get("Company") or {}).items()
-    }
-    for name in settings.get("allowed_names") or []:
-        public.add(canonical_id("Company", aliases.get(str(name).casefold(), str(name))))
+    public = public_companies(config, ontology)
     allowed_names = {str(name).casefold() for name in settings.get("allowed_names") or []}
     rows = connection.execute(
         "SELECT entity_key, entity_name, tier FROM frontier WHERE status IN (?, ?) AND expandable=1",

@@ -24,6 +24,8 @@ OPEN = frozenset({"active", "started", "renewed"})
 CLOSED = frozenset({"ended", "past_only"})
 # The two models disagree about the time, so the fact alone may not change a relation.
 UNCERTAIN = "uncertain"
+# The pair is gone from a list that its owner calls complete. Written by code, never read.
+NOT_LISTED = "not_listed"
 
 SUPPLY_STATES = ("active", "ending", "ended", "planned", "contested", "uncertain")
 # A supplier known only from an ended or uncertain relation is kept but not expanded.
@@ -330,7 +332,7 @@ class _Claim:
         self.doc_id = text_of(row.get("doc_id"))
         self.published = _date(row.get("published_at"))
         # When we could first have known this; decides visibility in a past snapshot.
-        self.known_on = self.published or _date(row.get("extracted_at"))
+        self.known_on = self.published or observed_on(row)
         start, end = _date(row.get("event_start")), _date(row.get("event_end"))
         self.event: Optional[Period] = (start, end) if start and end else None
         # "part" (one contract or site), "product", "unknown" or the whole relation.
@@ -500,6 +502,7 @@ def _after_ending(claims, endings, as_of: date) -> tuple[str, str, Optional[Peri
             if (claim.status in OPEN and (restarts(claim) or after(claim.published)))
             or (claim.status == "planned_end"
                 and after(claim.published or (claim.event and claim.event[1])))
+            or (claim.status == NOT_LISTED and after(claim.published))
         ]
         state, reason, plan = _open_period(current, as_of)
         return state, "resumed_after_end" if reason == "supply_stated" else reason, plan
@@ -560,6 +563,10 @@ def _open_period(claims, as_of: date) -> tuple[str, str, Optional[Period]]:
                     "ending", "planned_end", plan.event)
             if all(claim.in_future for claim in reopened):
                 return "active", "renewal_date_passed", None
+    missing = max((claim.published for claim in claims
+                   if claim.status == NOT_LISTED and claim.published), default=None)
+    if missing and not any(claim.published and claim.published >= missing for claim in opened):
+        return "uncertain", "missing_from_complete_list", None
     if opened:
         return "active", "supply_stated", None
     partial = [claim for claim in claims if claim.status == "planned_end" and not claim.whole]
@@ -577,6 +584,11 @@ def _open_period(claims, as_of: date) -> tuple[str, str, Optional[Period]]:
         part = any(claim.scope in ("part", "product") for claim in closed)
         return "uncertain", "only_part_ended" if part else "ending_scope_unknown", None
     return "uncertain", "models_disagree" if claims else "no_visible_evidence", None
+
+
+def observed_on(row: dict[str, Any]) -> Optional[date]:
+    """The day this evidence first reached SChain."""
+    return _date(row.get("observed_on")) or _date(row.get("extracted_at"))
 
 
 def as_of_date(config: Optional[dict[str, Any]]) -> date:

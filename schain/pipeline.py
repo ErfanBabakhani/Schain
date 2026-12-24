@@ -188,6 +188,9 @@ def _persist_document(
                         document = record
                         break
 
+    else:
+        document.setdefault("observed_on", as_of_date(config).isoformat())
+
     if is_new or stored.empty or status in (state.PENDING, state.PROCESSING, state.FAILED):
         append_raw_jsonl(document, raw)
     if stored.empty:

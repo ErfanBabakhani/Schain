@@ -19,7 +19,9 @@ import pandas as pd
 from ..checkpoint import atomic_write_parquet
 from ..config import storage_path
 from .products import relation_state
-from .temporal import DEFAULT_EXPANDABLE_STATES, STATE_COLUMNS, as_of_date
+from .temporal import (
+    DEFAULT_EXPANDABLE_STATES, STATE_COLUMNS, as_of_date, observed_on, text_of,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -294,10 +296,12 @@ def aggregate_edge_support(
         return pd.DataFrame(columns=EDGE_SUPPORT_COLUMNS)
 
     rows_out: list[dict[str, Any]] = []
+    by_observation = (config.get("temporal") or {}).get("known_by") == "observed"
     for key, group_rows in _group_evidence(facts).items():
         sample = group_rows[0]
         doc_ids = {
-            str(r.get("doc_id"))
+            # Two versions of one page are one source.
+            text_of(r.get("version_of")) or str(r.get("doc_id"))
             for r in group_rows
             if r.get("doc_id") and not str(r.get("doc_id")).startswith("verify:")
         }
@@ -341,7 +345,9 @@ def aggregate_edge_support(
             status, eligible, rejection = "contested", False, "contested"
         state = dict.fromkeys(STATE_COLUMNS)
         if sample.get("relation") == "suppliesTo":
-            state = relation_state(group_rows, as_of)
+            state = relation_state([
+                row for row in group_rows
+                if not by_observation or (observed_on(row) or as_of) <= as_of], as_of)
             frontier_reason["supply_state"] = state["supply_state"]
             if eligible and state["supply_state"] not in expandable_states:
                 eligible, rejection = False, f"supply_{state['supply_state']}"
