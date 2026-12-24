@@ -94,9 +94,12 @@ def _run_document(
     driver,
     checkpoint_manager,
     summary: dict[str, Any],
+    judge_llm=None,
 ) -> Optional[dict[str, Any]]:
     try:
-        return process_document(document, config, connection, llm, ontology, driver)
+        return process_document(
+            document, config, connection, llm, ontology, driver, judge_llm=judge_llm,
+        )
     except Exception as error:  # noqa: BLE001 - pipeline records the FAILED state
         logger.error("document %s failed: %s", path.name, error)
         summary["documents_failed"] += 1
@@ -159,6 +162,7 @@ def run_ingest(
     driver=None,
     input_path: Optional[Path] = None,
     checkpoint_manager=None,
+    judge_llm=None,
 ) -> dict[str, Any]:
     """Ingest every matching input document and return aggregate run metrics."""
     ingest_config = config.get("ingest", {})
@@ -186,6 +190,7 @@ def run_ingest(
             driver,
             checkpoint_manager,
             summary,
+            judge_llm,
         )
         if document_summary is not None:
             _record_document(document_summary, summary, connection, checkpoint_manager)

@@ -357,8 +357,12 @@ def process_document(
     document_index: Optional[int] = None,
     document_budget: Optional[int] = None,
     checkpoint_sink: Optional[Callable[[str, dict[str, Any], dict[str, Any]], None]] = None,
+    judge_llm=None,
 ) -> dict[str, Any]:
-    """Run one document through the pipeline, resuming from wherever it stopped."""
+    """Run one document through the pipeline, resuming from wherever it stopped.
+
+    ``judge_llm`` validates what ``llm`` extracted; without it ``llm`` does both.
+    """
     started = time.monotonic()
     resume = config.get("runtime", {}).get("resume", True)
     ingest_config = config.get("ingest", {})
@@ -478,6 +482,10 @@ def process_document(
         llm, summary, deadline=config.get("_runtime_deadline_monotonic"),
         audit=audit,
     ) if llm is not None else None
+    measured_judge = MeasuredLLM(
+        judge_llm, summary, deadline=config.get("_runtime_deadline_monotonic"),
+        audit=audit,
+    ) if judge_llm is not None else measured_llm
     stage = "persistence"
     stage_started = time.monotonic()
     extraction_metrics: dict[str, Any] = {}
@@ -494,8 +502,9 @@ def process_document(
         now = time.monotonic()
         summary["stage_seconds"][stage] = round(now - stage_started, 4)
         stage, stage_started = name, now
-        if measured_llm is not None:
-            measured_llm.stage = name
+        for model_client in (measured_llm, measured_judge):
+            if model_client is not None:
+                model_client.stage = name
 
     try:
         document = _persist_document(document, config, is_new=is_new, status=status)
@@ -834,7 +843,7 @@ def process_document(
             )
             advance_stage("validation")
             accepted, rejected = validate_facts_frame(
-                facts, config=config, ontology=ontology, llm=measured_llm,
+                facts, config=config, ontology=ontology, llm=measured_judge,
                 document_text=document.get("text") or "",
                 audit=audit,
             )

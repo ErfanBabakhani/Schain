@@ -157,11 +157,12 @@ class DistributedExpandProcessor:
 
     def __init__(
         self, repository: Any, config: dict[str, Any], llm: Any,
-        ontology: dict[str, Any], *, worker_id: str,
+        ontology: dict[str, Any], *, worker_id: str, judge_llm: Any = None,
     ) -> None:
         self.repository = repository
         self.config = config
         self.llm = llm
+        self.judge_llm = judge_llm
         self.ontology = ontology
         self.worker_id = worker_id
 
@@ -185,6 +186,7 @@ class DistributedExpandProcessor:
                 allowed_entity_keys={lease.entity_key}, initialize_seeds=False,
                 retrieval_checkpoint=RetrievalCheckpoint(self.repository, lease),
                 document_checkpoint_sink=DocumentCheckpointSink(self.repository, lease),
+                judge_llm=self.judge_llm,
             )
             local = connection.execute(
                 "SELECT status,stop_reason FROM frontier WHERE entity_key=?",

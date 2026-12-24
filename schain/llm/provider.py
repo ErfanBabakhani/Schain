@@ -159,6 +159,17 @@ def llm_is_configured(config: dict[str, Any]) -> bool:
     return bool(llm_config.get("base_url") or os.environ.get("LLM_API_BASE_URL"))
 
 
+def build_judge_llm(config: dict[str, Any]) -> LLMInterface | None:
+    """Client for the ``judge_llm:`` block, or None when the main model also judges.
+
+    The block states only what differs from ``llm:``.
+    """
+    judge = config.get("judge_llm")
+    if not judge:
+        return None
+    return build_llm({**config, "llm": {**config.get("llm", {}), **judge}})
+
+
 def build_llm(config: dict[str, Any]) -> LLMInterface:
     """Build the LLM client described by the ``llm:`` config block."""
     llm_config = config.get("llm", {})
@@ -196,8 +207,11 @@ def build_llm(config: dict[str, Any]) -> LLMInterface:
         # Qwen instruct/non-thinking behaviour is requested through the chat template,
         # which vLLM exposes via extra_body. This is vLLM-specific, so it is not sent to
         # hosted APIs below.
+        template = dict(llm_config.get("chat_template_kwargs") or {})
         if not llm_config.get("enable_thinking", False):
-            model_params["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
+            template.setdefault("enable_thinking", False)
+        if template:
+            model_params["extra_body"] = {"chat_template_kwargs": template}
     elif provider == "api":
         base_url = llm_config.get("base_url") or os.environ.get("LLM_API_BASE_URL")
         api_key = os.environ.get("LLM_API_KEY")

@@ -12,7 +12,7 @@ from ..config import save_settings, seed_groups
 from ..names import canonical_id
 from ..ontology import load_ontology
 from ..pipeline import open_driver
-from ..llm.provider import build_llm
+from ..llm.provider import build_judge_llm, build_llm
 from .config import distributed_settings
 from .expand import DistributedExpandProcessor
 from .outbox import Neo4jOutboxDispatcher
@@ -95,6 +95,7 @@ def run_distributed_expand(
             )
         processor = DistributedExpandProcessor(
             repository, config, llm, ontology, worker_id=worker_id,
+            judge_llm=build_judge_llm(config),
         )
         session = WorkerSession(
             repository=repository, experiment_id=settings.experiment_id,

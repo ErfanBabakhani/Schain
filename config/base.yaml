@@ -25,6 +25,17 @@ llm:
   max_tokens: 2048
   client_max_retries: 0
   rate_limit_max_attempts: 1
+  # chat_template_kwargs: {reasoning_effort: low}   # extra template settings, local only
+
+# Optional second model that validates what the model above extracted, so that no model
+# checks its own work. State only what differs from `llm`, for example:
+#   judge_llm:
+#     model: gpt-oss-20b
+#     base_url: http://localhost:8001/v1
+#     chat_template_kwargs: {reasoning_effort: low}
+# null = the same model judges. Start the second server yourself; scripts/server_run.sh
+# starts only the first.
+judge_llm: null
 
 concurrency:
   # Bounded async retrieval. The LLM server does its own batching, so there is no

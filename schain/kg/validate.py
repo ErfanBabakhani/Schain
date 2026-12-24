@@ -44,7 +44,7 @@ REJECTED_COLUMNS = [
     "evidence_repair_status", "evidence_repair_reason",
     "rejection_stage", "rejection_reason",
     "repair_attempted", "repair_result",
-    "model", "created_at",
+    "model", "judge_model", "created_at",
     "extracted_status", "judged_status", "judged_scope",
     "event_phrase", "event_date", "published_at",
 ]
@@ -267,6 +267,7 @@ def _reject_row(row: dict[str, Any], stage: str, reason: str, repair_attempted: 
         "repair_attempted": repair_attempted,
         "repair_result": repair_result,
         "model": row.get("model"),
+        "judge_model": row.get("judge_model"),
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         **{key: row.get(key) for key in (
             "extracted_status", "judged_status", "judged_scope",
@@ -1165,11 +1166,13 @@ def validate_facts_frame(
             }
             row["_audit_trace"] = audit
         decisions = _batch_evidence_validate(llm, batch)
+        judge_model = getattr(llm, "model_name", None)
         for row in batch:
             row.pop("_semantic_validation_options", None)
             row.pop("_audit_trace", None)
         for row in batch:
             decision = decisions.get(row["candidate_fact_id"], "unclear")
+            row["judge_model"] = judge_model
             if decision == "supports":
                 trace_check(row, "semantic_entailment", executed=True,
                             decision="pass", reason="evidence_entailed")

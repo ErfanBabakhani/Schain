@@ -24,6 +24,7 @@ aliases), `relation_evidence.yaml` (what counts as evidence for each relation) a
 | To change | Edit |
 |---|---|
 | model, endpoint, generation settings | `base.yaml` → `llm` |
+| a separate model for validation | `base.yaml` → `judge_llm` |
 | where data, checkpoints and the graph JSON go | `base.yaml` → `storage` |
 | run time budget, resume behaviour | `base.yaml` → `runtime` |
 | fact validation policy | `base.yaml` → `validation` |

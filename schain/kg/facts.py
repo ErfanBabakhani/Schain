@@ -42,6 +42,7 @@ FACT_COLUMNS = [
     "direction_explicit", "evidence_quote_grounded",
     "original_evidence", "evidence_repair_attempted",
     "evidence_repair_status", "evidence_repair_reason",
+    "judge_model",
     # What the evidence says about a supply relation in time (suppliesTo only).
     # supply_status combines the extractor's and the judge's independent readings.
     "supply_status", "extracted_status", "judged_status", "judged_scope",

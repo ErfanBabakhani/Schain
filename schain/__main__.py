@@ -27,7 +27,7 @@ from .config import (
 from .durable import DurableCheckpointManager
 from .expansion.loop import run_expand
 from .ingest import run_ingest
-from .llm.provider import build_llm
+from .llm.provider import build_judge_llm, build_llm
 from .ontology import load_ontology
 from .pipeline import clear_generated_data, open_driver
 
@@ -330,17 +330,18 @@ def main(argv: Optional[list[str]] = None) -> int:
         ontology = load_ontology(config)
         connection = state.connect(storage_path(config, "state_db"))
         llm = build_llm(config)
+        judge_llm = build_judge_llm(config)
         if save["enabled"]:
             driver = open_driver(config)
         if args.mode == "ingest":
             summary = run_ingest(
                 config, connection, llm, ontology, driver, args.input,
-                checkpoint_manager=checkpoint_manager,
+                checkpoint_manager=checkpoint_manager, judge_llm=judge_llm,
             )
         else:
             summary = run_expand(
                 config, connection, llm, ontology, driver,
-                checkpoint_manager=checkpoint_manager,
+                checkpoint_manager=checkpoint_manager, judge_llm=judge_llm,
             )
         if checkpoint_manager is not None:
             summary["checkpoint_store"] = {

@@ -14,6 +14,7 @@ from typing import Any, Optional
 
 from json_repair import repair_json
 
+from ..audit import prompt_hash
 from ..config import storage_path
 
 logger = logging.getLogger(__name__)
@@ -95,6 +96,11 @@ def _hash_key(*parts: str) -> str:
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:24]
 
 
+def _judge_identity(llm, prompt: str) -> tuple[str, str]:
+    """A cached answer is valid only for the model and prompt that gave it."""
+    return str(getattr(llm, "model_name", "")), prompt_hash(prompt)
+
+
 def adjudicate_supply_direction(
     llm,
     config: dict[str, Any],
@@ -109,7 +115,8 @@ def adjudicate_supply_direction(
     if not retrieval.get("semantic_direction_adjudication", True) or llm is None:
         return {"supported": False, "status": "ambiguous", "reason": "adjudication_disabled",
                 "supplier": None, "customer": None}
-    key = _hash_key("direction", subject, obj, evidence[:500], context[:300])
+    key = _hash_key("direction", *_judge_identity(llm, DIRECTION_PROMPT),
+                    subject, obj, evidence[:500], context[:300])
     path = _cache_path(config, "direction", key)
     if path.exists():
         try:
@@ -174,7 +181,7 @@ def second_pass_evidence(
     if llm is None:
         return "AMBIGUOUS"
     key = _hash_key(
-        "evidence3",
+        "evidence", *_judge_identity(llm, EVIDENCE_SECOND_PASS_PROMPT),
         str(row.get("subject_id") or ""),
         str(row.get("relation") or ""),
         str(row.get("object_id") or ""),

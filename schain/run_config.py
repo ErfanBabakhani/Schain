@@ -16,7 +16,7 @@ import os
 import re
 import sqlite3
 import subprocess
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -42,7 +42,7 @@ def _safe(value: Any) -> Any:
         return {str(k): _safe(v) for k, v in value.items() if not _PRIVATE.search(str(k))}
     if isinstance(value, (list, tuple)):
         return [_safe(v) for v in value]
-    if isinstance(value, (Path, date)):
+    if isinstance(value, Path):
         return str(value)
     if isinstance(value, str) and value.startswith(("http://", "https://")):
         parts = urlsplit(value)
@@ -59,7 +59,7 @@ def _policy_hash(config: dict[str, Any]) -> str | None:
 def _safe_config(config: dict[str, Any]) -> dict[str, Any]:
     safe = _safe({key: config[key] for key in (
         "seeds", "expansion", "runtime", "llm", "concurrency", "ingest",
-        "validation", "source_reputation", "verification", "temporal",
+        "validation", "source_reputation", "verification", "judge_llm",
     ) if key in config})
     safe["ontology"] = _safe(load_ontology(config))
     if config.get("llm", {}).get("provider") == "local" and os.environ.get("SCHAIN_VLLM_MODEL"):
@@ -68,16 +68,19 @@ def _safe_config(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def _identity(safe: dict[str, Any], policy_hash: str | None) -> dict[str, Any]:
-    llm = dict(safe.get("llm", {}))
     # Endpoint location / transport timeout are operational; generation settings are not.
-    for key in ("base_url", "request_timeout_seconds", "max_retries"):
-        llm.pop(key, None)
+    llm, judge = (
+        {key: value for key, value in (safe.get(block) or {}).items()
+         if key not in ("base_url", "request_timeout_seconds", "max_retries")}
+        for block in ("llm", "judge_llm")
+    )
     return {
         "seeds": safe.get("seeds", {}),
         "max_tier": safe.get("expansion", {}).get("max_tier", 5),
         "llm": llm, "ingest": safe.get("ingest", {}),
         "validation": safe.get("validation", {}), "ontology": safe.get("ontology", {}),
         "relation_policy_sha256": policy_hash, "code_version": __version__,
+        **({"judge_llm": judge} if judge else {}),
     }
 
 
@@ -193,6 +196,7 @@ def _add_summary(snapshot: dict[str, Any], config: dict[str, Any]) -> None:
         },
         "retrieval_settings": _safe(expansion),
         "model": config.get("llm", {}).get("model"),
+        "judge_model": (config.get("judge_llm") or {}).get("model"),
         "local_model_weights_override": snapshot["effective_config"].get("llm", {}).get("local_model_weights_override"),
         "runtime_cap_minutes": config.get("runtime", {}).get("max_minutes"),
         "relation_policy_sha256": snapshot.get("relation_policy_sha256"),
