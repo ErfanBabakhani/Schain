@@ -20,6 +20,8 @@ from typing import Any, Iterable, Optional
 import neo4j
 import pandas as pd
 
+from .temporal import STATE_COLUMNS
+
 logger = logging.getLogger(__name__)
 
 CONSTRAINT_NAME = "entity_canonical_id"
@@ -111,6 +113,7 @@ def merge_relationships(
                 "validation_status", "ontology_valid", "evidence_validated",
                 "evidence_quote_grounded", "direction_explicit",
                 "supply_status", "event_date", "event_start", "event_end", "published_at",
+                "supplied_item", "change",
             )
         }
         row["evidence_record"] = json.dumps(
@@ -153,6 +156,29 @@ def merge_relationships(
         written += len(rows)
         logger.info("merged %d %s relationship(s)", len(rows), relation_type)
     return written
+
+
+def write_relation_states(
+    driver: neo4j.Driver, database: str, edges: Iterable[dict[str, Any]], as_of: str,
+    batch_size: int = 1000,
+) -> int:
+    """Store the computed state of every supply relation on its edge.
+
+    The state depends on the day and on all evidence, so it is written as a whole after a
+    run and replaces the state of the last run. ``products`` is a JSON string.
+    """
+    rows = [
+        {"start_id": edge["subject_id"], "end_id": edge["object_id"], "state": {
+            "state_as_of": as_of,
+            **{column: _property_value(edge.get(column)) for column in STATE_COLUMNS}}}
+        for edge in edges if edge.get("relation") == "suppliesTo"]
+    query = (
+        "UNWIND $rows AS row "
+        "MATCH (:Entity {canonical_id: row.start_id})-[r:suppliesTo]->"
+        "(:Entity {canonical_id: row.end_id}) SET r += row.state")
+    for batch in _batched(rows, batch_size):
+        driver.execute_query(query, rows=batch, database_=database)
+    return len(rows)
 
 
 def _property_value(value: Any) -> Any:
@@ -203,6 +229,7 @@ def facts_to_graph_rows(
                         "retrieval_url", "model", "validation_status", "ontology_valid",
                         "evidence_validated", "evidence_quote_grounded", "direction_explicit",
                         "supply_status", "event_date", "event_start", "event_end", "published_at",
+                        "supplied_item", "change",
                     )
                 },
             }

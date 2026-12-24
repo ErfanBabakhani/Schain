@@ -31,6 +31,8 @@ DEFAULT_EXPANDABLE_STATES = ("active", "ending", "planned", "contested")
 
 STATE_COLUMNS = [
     "supply_state", "state_reason", "start_date", "end_date", "last_confirmed", "needs_review",
+    # A pause or reduction that still holds, and the products as JSON (schain/kg/products.py).
+    "change", "change_date", "products",
 ]
 
 Period = tuple[date, date]
@@ -331,10 +333,13 @@ class _Claim:
         self.known_on = self.published or _date(row.get("extracted_at"))
         start, end = _date(row.get("event_start")), _date(row.get("event_end"))
         self.event: Optional[Period] = (start, end) if start and end else None
-        # "part", "unknown" or the whole relation. Older facts have no scope.
+        # "part" (one contract or site), "product", "unknown" or the whole relation.
+        # Older facts have no scope.
         self.scope = text_of(row.get("judged_scope")) or "relation"
-        self.whole = self.scope not in ("part", "unknown")
+        self.whole = self.scope not in ("part", "product", "unknown")
         self.status = text_of(row.get("supply_status")) or "active"
+        self.change = text_of(row.get("change")) or None
+        self.change_date = text_of(row.get("change_date")) or None
         # One model read an ending, the other only a past period.
         self.disputed = {
             text_of(row.get("extracted_status")), text_of(row.get("judged_status"))} == CLOSED
@@ -560,7 +565,7 @@ def _open_period(claims, as_of: date) -> tuple[str, str, Optional[Period]]:
     partial = [claim for claim in claims if claim.status == "planned_end" and not claim.whole]
     # "Will stop supplying" says that something is supplied until then, whatever the scope.
     if any(claim.event is None or as_of <= claim.event[1] for claim in partial):
-        part = any(claim.scope == "part" for claim in partial)
+        part = any(claim.scope in ("part", "product") for claim in partial)
         return "active", "only_part_ending" if part else "ending_scope_unknown", None
     planned = [claim for claim in claims if claim.status == "planned_start"]
     if planned:
@@ -569,7 +574,7 @@ def _open_period(claims, as_of: date) -> tuple[str, str, Optional[Period]]:
         return "uncertain", "only_described_as_past", None
     closed = [claim for claim in claims if claim.status in CLOSED] + partial
     if closed:
-        part = any(claim.scope == "part" for claim in closed)
+        part = any(claim.scope in ("part", "product") for claim in closed)
         return "uncertain", "only_part_ended" if part else "ending_scope_unknown", None
     return "uncertain", "models_disagree" if claims else "no_visible_evidence", None
 

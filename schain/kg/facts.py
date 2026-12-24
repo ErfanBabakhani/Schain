@@ -51,6 +51,10 @@ FACT_COLUMNS = [
     "extracted_date", "judged_date",
     # What is supplied, and for facts from a table how much in how many rows.
     "supplied_item", "quantity", "quantity_unit", "table_rows",
+    # A temporary stop ("paused") or less supply ("reduced"), and both models' readings.
+    "change", "change_date",
+    "extracted_item", "judged_item", "extracted_change", "judged_change",
+    "extracted_change_date", "judged_change_date",
 ]
 
 
@@ -85,7 +89,11 @@ def event_key(row: dict[str, Any]) -> str:
     if row.get("relation", "suppliesTo") != "suppliesTo":
         return ""
     status = text_of(row.get("extracted_status"))
-    return f"{status}|{text_of(row.get('event_phrase'))}" if status else ""
+    if not status:
+        return ""
+    # Two products in one sentence are two facts.
+    item = text_of(row.get("extracted_item"))
+    return f"{status}|{text_of(row.get('event_phrase'))}" + (f"|{item}" if item else "")
 
 
 def row_fact_id(row: dict[str, Any]) -> str:
@@ -208,6 +216,9 @@ def graph_to_facts(
             "extracted_status": read_status(properties.get("status")),
             "event_phrase": str(properties.get("event_phrase") or "").strip() or None,
             "event_date": str(properties.get("event_date") or "").strip() or None,
+            "extracted_item": text_of(properties.get("supplied_item")) or None,
+            "extracted_change": text_of(properties.get("change")) or None,
+            "extracted_change_date": text_of(properties.get("change_date")) or None,
         } if relationship.type == "suppliesTo" else {}
         row = {
                 "fact_id": fact_id(

@@ -743,6 +743,8 @@ def _build_nodes_and_edges(
                     "published_at": _as_str(row.get("published_at")) or None,
                     "supply_status": _as_str(row.get("supply_status")) or None,
                     "event_date": _as_str(row.get("event_date")) or None,
+                    "supplied_item": _as_str(row.get("supplied_item")) or None,
+                    "change": _as_str(row.get("change")) or None,
                 }
             )
 
@@ -833,6 +835,7 @@ def _build_nodes_and_edges(
         }
         if relation == "suppliesTo":
             edge["temporal"] = {key: json_safe(fresh.get(key)) for key in STATE_COLUMNS}
+            edge["temporal"]["products"] = json.loads(edge["temporal"]["products"] or "[]")
         edges.append(edge)
 
     _recompute_shortest_tiers(nodes, edges, seed_ids, max_tier=max_tier)

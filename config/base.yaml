@@ -107,6 +107,9 @@ temporal:
   # Only suppliers in these states are expanded. "ended" and "uncertain" are kept in the
   # graph with their evidence but are not searched further.
   expandable_states: [active, ending, planned, contested]
+  # Also ask both models what is supplied and whether supply is paused or reduced. Off
+  # until the longer prompts have been compared with the present ones on real texts.
+  read_products_and_changes: false
 
 # Informational source metadata only: it never gates fact acceptance or the frontier.
 source_reputation:

@@ -41,13 +41,15 @@ from .kg.facts import (
 )
 from .kg.integrity import enforce_referential_integrity
 from .kg.resolve import resolve_entities
-from .kg.support import refresh_edge_support
+from .kg.support import load_edge_support, refresh_edge_support
+from .kg.temporal import as_of_date
 from .kg.validate import persist_rejected, redate_facts, validate_facts_frame
 from .kg.writer import (
     ensure_constraints,
     facts_to_graph_rows,
     merge_nodes,
     merge_relationships,
+    write_relation_states,
 )
 from .llm.provider import MeasuredLLM
 from .tabular import table_facts
@@ -299,6 +301,24 @@ def commit_facts(
         settings["batch_size"],
     )
     return written_nodes, written_rels
+
+
+def store_relation_states(driver: Optional[neo4j.Driver], config: dict[str, Any]) -> Optional[int]:
+    """Write the final state of every supply relation to Neo4j at the end of a run.
+
+    The facts are already saved by then, so a lost connection is reported, not raised;
+    the next run writes the states again.
+    """
+    if driver is None:
+        return None
+    settings = neo4j_settings(config)
+    try:
+        return write_relation_states(
+            driver, settings["database"], load_edge_support(config).to_dict("records"),
+            as_of_date(config).isoformat(), settings["batch_size"])
+    except (neo4j.exceptions.Neo4jError, neo4j.exceptions.DriverError) as error:
+        logger.error("relation states were not written to Neo4j: %s", error)
+    return None
 
 
 def _transient_neo4j_error(error: Exception) -> bool:
@@ -588,6 +608,8 @@ def process_document(
                                       .get("policy_file")),
                 integrity_failures=integrity_failures,
                 audit=audit,
+                supply_details=bool(
+                    (config.get("temporal") or {}).get("read_products_and_changes", False)),
             )
             summary.update(extraction_metrics)
             save_extraction(

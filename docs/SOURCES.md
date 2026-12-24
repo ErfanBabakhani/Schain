@@ -57,3 +57,11 @@ doubtful while labelling are left out in both directions; intervals are drawn ov
 so two reports of one event never count as two independent cases; "uncertain" and "contested"
 answers lower the coverage and are reported beside the accuracy. The labels are provisional
 until a person has checked them.
+
+## Products, pauses and reductions (`schain/kg/products.py`)
+
+No outside method. Own rules: a product counts only when both models name it in the words of the
+sentence; "cells" joins "battery cells" only when no other product fits; the end at one plant or
+of one contract does not end the product; when all known products have ended and nobody said that
+the relation has, the relation is `uncertain`; newer news of supply keeps the relation active but
+does not reopen an ended product; a pause holds until normal supply is reported again.

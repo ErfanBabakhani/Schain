@@ -21,10 +21,12 @@ from ..audit import llm_call_context, prompt_hash
 from ..config import storage_path
 from ..checkpoint import atomic_write_parquet
 from ..names import canonical_id, normalization_key
+from ..ontology import RENEWED_OR_KEPT, reworded
 from .entity_types import company_type_hint
 from .facts import (
     FACT_COLUMNS, candidate_fact_id, event_key, is_expansion_relevant_fact, row_fact_id,
 )
+from .products import read_change, settle_item
 from .relation_evidence import (
     check_supplies_to_direction,
     lexical_relation_gate,
@@ -32,8 +34,8 @@ from .relation_evidence import (
     render_relation_policy,
 )
 from .temporal import (
-    CLOSED, UNCERTAIN, contains_name, event_date_in_sentence, parse_event_date, read_status,
-    settle_status, text_of,
+    CLOSED, UNCERTAIN, contains_name, event_date_in_sentence, format_period, parse_event_date,
+    read_status, settle_status, text_of,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,7 +57,11 @@ REJECTED_COLUMNS = [
 _TIME_COLUMNS = (
     "supply_status", "extracted_status", "judged_status", "judged_scope",
     "event_phrase", "event_date", "event_start", "event_end", "extracted_date", "judged_date",
+    "change", "change_date", "extracted_change", "judged_change",
+    "extracted_change_date", "judged_change_date", "extracted_item", "judged_item",
 )
+_JUDGED = ("judged_status", "judged_scope", "judged_date",
+           "judged_item", "judged_change", "judged_change_date")
 
 # FACT_COLUMNS already includes the additive quality/provenance fields.
 QUALITY_FACT_COLUMNS = list(FACT_COLUMNS)
@@ -167,6 +173,29 @@ Return JSON only:
 {{"results": [{{"candidate_fact_id": "...", "decision": "supports|contradicts|unclear",
   "status": "...", "scope": "relation|part|unknown", "event_date": "..."}}]}}
 """
+
+# With temporal.read_products_and_changes: the same prompt with three more answers.
+SUPPLY_DETAILS_PROMPT = reworded(
+    EVIDENCE_BATCH_PROMPT,
+    RENEWED_OR_KEPT,
+    ("""  "scope": "relation" if the statement covers the whole supply relation, "part" if it
+    covers only one product, contract or site, "unknown" if the text does not say.
+""", """  "scope": "relation" if the statement covers the whole supply relation, "product" if it
+    covers all supply of one product, "part" if it covers only one contract, vehicle model,
+    plant or region, "unknown" if the text does not say.
+"""),
+    ("""  "event_date": the date given for that status, as written; "" if none.
+""", """  "event_date": the date given for that status, as written; "" if none.
+  "supplied_item": the product, material or part that is supplied, in the words of the
+    evidence; "" if the evidence does not name it.
+  "change": "paused" if the evidence reports a temporary stop, "reduced" if it reports
+    that the customer gets less than before, otherwise "".
+  "change_date": the date given for that change, as written; "" if none.
+"""),
+    ('"scope": "relation|part|unknown", "event_date": "..."}}',
+     '"scope": "relation|product|part|unknown", "event_date": "...",\n'
+     '  "supplied_item": "...", "change": "paused|reduced|", "change_date": "..."}}'),
+)
 
 
 def ontology_patterns(ontology: dict[str, Any]) -> set[tuple[str, str, str]]:
@@ -337,7 +366,7 @@ def _request_evidence_decisions(
     if not rows:
         return {}, set(), {}
     for row in rows:
-        row.update(judged_status=None, judged_scope=None, judged_date=None)
+        row.update(dict.fromkeys(_JUDGED))
     row_by_id = {str(row["candidate_fact_id"]): row for row in rows}
     lines = []
     for row in rows:
@@ -357,14 +386,16 @@ def _request_evidence_decisions(
             )
         )
     policy = rows[0].get("_relation_policy") or load_relation_evidence()
-    prompt = EVIDENCE_BATCH_PROMPT.format(
+    details = bool((rows[0].get("_semantic_validation_options") or {}).get("supply_details"))
+    template = SUPPLY_DETAILS_PROMPT if details else EVIDENCE_BATCH_PROMPT
+    prompt = template.format(
         candidates="\n".join(lines),
         relation_policy=render_relation_policy(policy, [str(row.get("relation") or "") for row in rows]),
     )
     try:
         with llm_call_context(
-            prompt_template_id="EVIDENCE_BATCH_PROMPT",
-            prompt_template_hash=prompt_hash(EVIDENCE_BATCH_PROMPT),
+            prompt_template_id="SUPPLY_DETAILS_PROMPT" if details else "EVIDENCE_BATCH_PROMPT",
+            prompt_template_hash=prompt_hash(template),
             candidate_fact_ids=[row["candidate_fact_id"] for row in rows],
             semantic_validation_attempt=attempt,
         ):
@@ -419,8 +450,13 @@ def _request_evidence_decisions(
                 scope = text_of(item.get("scope")).casefold()
                 row_by_id[cid].update(
                     judged_status=read_status(item.get("status")),
-                    judged_scope=scope if scope in ("relation", "part") else "unknown",
+                    judged_scope=scope if scope in (
+                        ("relation", "product", "part") if details else ("relation", "part")
+                    ) else "unknown",
                     judged_date=text_of(item.get("event_date")) or None,
+                    judged_item=text_of(item.get("supplied_item")) or None,
+                    judged_change=text_of(item.get("change")) or None,
+                    judged_change_date=text_of(item.get("change_date")) or None,
                 )
 
     unresolved = expected - decisions.keys()
@@ -504,7 +540,7 @@ def _batch_evidence_validate(llm, rows: list[dict[str, Any]]) -> dict[str, str]:
             )
     for row in rows:
         judged = by_id[str(row["candidate_fact_id"])]
-        row.update({key: judged.get(key) for key in ("judged_status", "judged_scope", "judged_date")})
+        row.update({key: judged.get(key) for key in _JUDGED})
     return decisions
 
 
@@ -591,6 +627,14 @@ def _settle_date(row: dict[str, Any]) -> None:
     )
     row["event_start"] = period[0].isoformat() if period else None
     row["event_end"] = period[1].isoformat() if period else None
+    # A pause or a reduction counts only when both models read it.
+    change = read_change(row.get("extracted_change"))
+    row["change"] = change if change == read_change(row.get("judged_change")) else None
+    _, period = event_date_in_sentence(
+        (row.get("extracted_change_date"), row.get("judged_change_date")),
+        normalize_evidence_text(row.get("evidence")), published[0] if published else None,
+    ) if row["change"] else (None, None)
+    row["change_date"] = format_period(period)
 
 
 def redate_facts(facts: pd.DataFrame, doc_id: str, published: str) -> pd.DataFrame:
@@ -608,7 +652,7 @@ def redate_facts(facts: pd.DataFrame, doc_id: str, published: str) -> pd.DataFra
         if not (text_of(row.get("extracted_date")) or text_of(row.get("judged_date"))):
             row["extracted_date"] = row.get("event_date")  # stored before both were kept
         _settle_date(row)
-        for column in ("event_date", "event_start", "event_end"):
+        for column in ("event_date", "event_start", "event_end", "change", "change_date"):
             facts.at[index, column] = row[column]
     return facts
 
@@ -616,6 +660,10 @@ def redate_facts(facts: pd.DataFrame, doc_id: str, published: str) -> pd.DataFra
 def _settle_time(row: dict[str, Any]) -> None:
     """Fix what an accepted supply fact says about time, from both models' readings."""
     _settle_date(row)
+    if row.get("extracted_item") or row.get("judged_item"):
+        row["supplied_item"] = settle_item(
+            row.get("extracted_item"), row.get("judged_item"),
+            normalize_evidence_text(row.get("evidence")))
     readings = [text_of(row.get(key)) or None for key in ("extracted_status", "judged_status")]
     # Both models are asked for a status. Facts read from a supplier list are not.
     unread = not any(readings) and row.get("extraction_path") != "structured_supplier_list"
@@ -737,6 +785,7 @@ def validate_facts_frame(
     evidence_cfg = validation.get("evidence") or {}
     evidence_batch = int(evidence_cfg.get("batch_size", 10))
     resolve_unnamed_actor = bool(evidence_cfg.get("resolve_unnamed_actor", False))
+    supply_details = bool((config.get("temporal") or {}).get("read_products_and_changes", False))
     incomplete_batch_attempts = int(evidence_cfg.get("incomplete_batch_max_attempts", 2))
     incomplete_retry_batch = int(evidence_cfg.get("incomplete_retry_batch_size", 1))
     policy = load_relation_evidence(evidence_cfg.get("policy_file"))
@@ -821,7 +870,7 @@ def validate_facts_frame(
         if row.get("direction_explicit") is None:
             row["direction_explicit"] = None
         # Never inherit stale validation assertions from an input frame.
-        row.update(supply_status=None, judged_status=None, judged_scope=None,
+        row.update(dict.fromkeys(_JUDGED), supply_status=None,
                    extracted_date=row.get("event_date"))
         row["ontology_valid"] = is_ontology_valid(
             str(row.get("subject_type")), str(row.get("relation")),
@@ -1228,6 +1277,7 @@ def validate_facts_frame(
             row["_semantic_validation_options"] = {
                 "max_attempts": incomplete_batch_attempts,
                 "retry_batch_size": incomplete_retry_batch,
+                "supply_details": supply_details,
             }
             row["_audit_trace"] = audit
         decisions = _batch_evidence_validate(llm, batch)

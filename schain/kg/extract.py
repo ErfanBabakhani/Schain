@@ -28,7 +28,10 @@ from ..checkpoint import atomic_write_json
 from ..async_runtime import run_async
 from ..audit import llm_call_context, prompt_hash
 from ..llm.provider import RuntimeDeadlineExceeded
-from ..ontology import EXTRACTION_EXAMPLES, SupplyChainERTemplate, build_graph_schema
+from ..ontology import (
+    EXTRACTION_EXAMPLES, SUPPLY_DETAILS_EXAMPLES, SupplyChainERTemplate, SupplyDetailsTemplate,
+    build_graph_schema,
+)
 from .facts import extraction_relationship_id
 from .integrity import enforce_referential_integrity
 
@@ -90,6 +93,7 @@ def extract_graph(
     evidence_policy_file: str | None = None,
     integrity_failures: list[dict[str, Any]] | None = None,
     audit=None,
+    supply_details: bool = False,
 ) -> tuple[Neo4jGraph, dict[str, int]]:
     """Extract a graph from one normalized document record.
 
@@ -167,8 +171,9 @@ def extract_graph(
         extraction_retry_reasons={}, extraction_first_failure_reasons={},
     )
 
-    template = SupplyChainERTemplate()
-    schema = build_graph_schema(ontology)
+    template = SupplyDetailsTemplate() if supply_details else SupplyChainERTemplate()
+    examples = SUPPLY_DETAILS_EXAMPLES if supply_details else EXTRACTION_EXAMPLES
+    schema = build_graph_schema(ontology, supply_details)
     extractor = LLMEntityRelationExtractor(
         llm=llm,
         prompt_template=template,
@@ -191,7 +196,7 @@ def extract_graph(
                     "chunk_id": chunk.chunk_id,
                     "prompt": template.format(
                         text=chunk.text, schema=schema.model_dump(exclude_none=True),
-                        examples=EXTRACTION_EXAMPLES,
+                        examples=examples,
                     ),
                     "model": getattr(llm, "model_name", None),
                     "provider": f"{type(getattr(llm, '_schain_wrapped_llm', llm)).__module__}."
@@ -250,13 +255,13 @@ def extract_graph(
                             chunk_id=chunk.chunk_id,
                             chunk_index=chunk.index,
                             extraction_attempt_id=attempt_id,
-                            prompt_template_id="SupplyChainERTemplate.DEFAULT_TEMPLATE",
+                            prompt_template_id=f"{type(template).__name__}.DEFAULT_TEMPLATE",
                             prompt_template_hash=prompt_hash(template.DEFAULT_TEMPLATE),
                             retry_attempt=attempt,
                         ):
                             result = await extractor.run(
                                 chunks=TextChunks(chunks=[chunk]), schema=schema,
-                                examples=EXTRACTION_EXAMPLES,
+                                examples=examples,
                             )
                         if audit is not None:
                             audit.emit(

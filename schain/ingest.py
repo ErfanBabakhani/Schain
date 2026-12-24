@@ -8,7 +8,9 @@ from typing import Any, Optional
 
 from . import state
 from .documents import iter_input_files, load_document
-from .pipeline import process_document, process_table, update_publication_date
+from .pipeline import (
+    process_document, process_table, store_relation_states, update_publication_date,
+)
 from .tabular import is_table, read_table, table_document
 
 logger = logging.getLogger(__name__)
@@ -211,4 +213,6 @@ def run_ingest(
         if document_summary is not None:
             _record_document(document_summary, summary, connection, checkpoint_manager)
 
-    return _finalize_summary(summary, connection, driver)
+    summary = _finalize_summary(summary, connection, driver)
+    summary["save"]["relation_states"] = store_relation_states(driver, config)
+    return summary

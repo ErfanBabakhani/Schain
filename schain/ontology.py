@@ -37,7 +37,11 @@ def load_ontology(config: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     return ontology
 
 
-def build_graph_schema(ontology: dict[str, Any]) -> GraphSchema:
+# Extra answers about a supply relation, see SupplyDetailsTemplate.
+SUPPLY_DETAILS = ("supplied_item", "change", "change_date")
+
+
+def build_graph_schema(ontology: dict[str, Any], supply_details: bool = False) -> GraphSchema:
     """Build the schema handed to the extractor.
 
     Every entity carries ``name``; every relation carries ``evidence``, the verbatim
@@ -53,7 +57,8 @@ def build_graph_schema(ontology: dict[str, Any]) -> GraphSchema:
             properties=[
                 PropertyType(name=name, type="STRING")
                 for name in (
-                    ("status", "event_date", "event_phrase", "evidence")
+                    ("status", "event_date", "event_phrase",
+                     *(SUPPLY_DETAILS if supply_details else ()), "evidence")
                     if label == "suppliesTo" else ("evidence",)
                 )
             ],
@@ -274,3 +279,51 @@ Input text:
         if isinstance(schema, dict):
             kwargs["schema"] = render_schema(schema)
         return super().format(*args, **kwargs)
+
+
+def reworded(text: str, *changes: tuple[str, str]) -> str:
+    """The prompt with some passages replaced; an error if one of them is not there."""
+    for old, new in changes:
+        if old not in text:
+            raise ValueError(f"the prompt no longer contains {old[:60]!r}")
+        text = text.replace(old, new)
+    return text
+
+
+RENEWED_OR_KEPT = ("an existing supply contract was extended",
+                   "a supply contract was extended, or a decision to end it was withdrawn")
+
+
+class SupplyDetailsTemplate(SupplyChainERTemplate):
+    """Prompt 1 that also asks what is supplied and whether supply is paused or reduced."""
+
+    DEFAULT_TEMPLATE = reworded(
+        SupplyChainERTemplate.DEFAULT_TEMPLATE,
+        RENEWED_OR_KEPT,
+        ("""  "evidence": the complete sentence, word for word.
+""", """  "supplied_item": the product, material or part that A supplies to B, in the words of
+    that sentence; "" if the sentence does not name it.
+  "change": "paused" if the sentence reports a temporary stop, "reduced" if it reports
+    that B gets less than before, otherwise "".
+  "change_date": the date given for that change, as written; "" if none.
+  "evidence": the complete sentence, word for word.
+"""),
+        ("""  return one relationship per event.
+""", """  return one relationship per event. If a sentence says different things about two
+  products, return one relationship per product.
+"""),
+        ('"event_phrase": "supplies", "evidence"',
+         '"event_phrase": "supplies", "supplied_item": "battery cells", "change": "", '
+         '"change_date": "", "evidence"'),
+    )
+
+
+SUPPLY_DETAILS_EXAMPLES = reworded(
+    EXTRACTION_EXAMPLES,
+    ('"event_phrase": "supplies", "evidence": "CATL',
+     '"event_phrase": "supplies", "supplied_item": "battery cells", "change": "", '
+     '"change_date": "", "evidence": "CATL'),
+    ('"event_phrase": "supplies", "evidence": "Northstar',
+     '"event_phrase": "supplies", "supplied_item": "modules", "change": "", '
+     '"change_date": "", "evidence": "Northstar'),
+)

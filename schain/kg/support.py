@@ -18,7 +18,8 @@ import pandas as pd
 
 from ..checkpoint import atomic_write_parquet
 from ..config import storage_path
-from .temporal import DEFAULT_EXPANDABLE_STATES, STATE_COLUMNS, as_of_date, supply_state
+from .products import relation_state
+from .temporal import DEFAULT_EXPANDABLE_STATES, STATE_COLUMNS, as_of_date
 
 logger = logging.getLogger(__name__)
 
@@ -340,7 +341,7 @@ def aggregate_edge_support(
             status, eligible, rejection = "contested", False, "contested"
         state = dict.fromkeys(STATE_COLUMNS)
         if sample.get("relation") == "suppliesTo":
-            state = supply_state(group_rows, as_of)
+            state = relation_state(group_rows, as_of)
             frontier_reason["supply_state"] = state["supply_state"]
             if eligible and state["supply_state"] not in expandable_states:
                 eligible, rejection = False, f"supply_{state['supply_state']}"

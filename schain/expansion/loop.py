@@ -46,7 +46,7 @@ from .telemetry import (
 from ..documents import make_document
 from ..kg.facts import FACT_COLUMNS
 from ..kg.support import load_edge_support, refresh_edge_support
-from ..pipeline import process_document
+from ..pipeline import process_document, store_relation_states
 from ..sources import manifest as mf
 from ..sources.retrieve import document_kwargs_from_result, retrieve_for_entity
 from ..sources.ranking import discovery_candidate_is_meaningful
@@ -805,6 +805,7 @@ def run_expand(
         "backend": "neo4j" if driver is not None else None,
         "mode": "incremental" if driver is not None else None,
         "commits": state.neo4j_commit_summary(connection),
+        "relation_states": store_relation_states(driver, config),
     }
     summary["retrieval"] = manifest.summary()
     manifest.log_summary()

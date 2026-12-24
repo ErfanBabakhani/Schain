@@ -192,6 +192,15 @@ is not in `temporal.expandable_states` stay in the graph but are not searched fu
 Neo4j relationships carry the status and dates of each sentence in `evidence_records`, not
 the computed state.
 
+**Products and pauses.** With `temporal.read_products_and_changes: true` both models also say
+what is supplied (`supplied_item`) and whether supply is `paused` or `reduced`. The state of each
+product is kept next to the state of the relation (`products` in `edge_support` and in the graph
+export); the end of one product closes that product only. Off by default, because both prompts
+become longer. Facts from tables carry their product in any case.
+
+After each run the state of every supply relation, with the day it was computed for
+(`state_as_of`), is written onto its edge in Neo4j.
+
 ## Resume, document by document
 
 Every expensive stage records its completion in the state database, so nothing
