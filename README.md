@@ -78,6 +78,7 @@ Commands that need no model:
 ```bash
 python -m schain export                       # rebuild the graph JSON from stored facts
 python -m schain view --input outputs/supply_chain_graph.v1.json --output outputs/graph.html
+python -m schain analyze --input outputs/supply_chain_graph.v1.json   # resilience report, needs schain[analysis]
 python -m schain validate                     # overlap with an external supplier dataset
 python -m schain evaluate --gold gold.json    # precision/recall against a labelled set
 ```
@@ -172,5 +173,6 @@ a browser and load a graph JSON, or build a standalone page with `python -m scha
 | [docs/COLAB_AND_DISTRIBUTED.md](docs/COLAB_AND_DISTRIBUTED.md) | Neo4j saving, Colab checkpoints, distributed and deep-discovery runs |
 | [docs/PROJECT_DECISIONS.md](docs/PROJECT_DECISIONS.md) | the frozen V1 scope |
 | [docs/EXTERNAL_DATASETS.md](docs/EXTERNAL_DATASETS.md) | external validation datasets |
+| [docs/SOURCES.md](docs/SOURCES.md) | where methods and code come from, with licences, and our own rules |
 | [docs/PAPER_REVIEW.md](docs/PAPER_REVIEW.md) | how SChain relates to the reviewed papers, and research ideas |
 | [Architecture brief (PDF)](docs/SupplyChain_KG_V1_Architecture_Brief_Final.pdf) | the V1 architecture |

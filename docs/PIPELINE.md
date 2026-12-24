@@ -279,6 +279,17 @@ judge isolated entities, source truth or temporal validity. `python -m schain va
 is different: it measures overlap with an external reference dataset (see
 [EXTERNAL_DATASETS.md](EXTERNAL_DATASETS.md)), not precision.
 
+## Resilience analysis
+
+`python -m schain analyze --input <graph JSON> --output <folder>` reads an exported graph and
+writes `resilience.md`, `resilience.json`, `companies.csv` and a chart. It answers which
+companies are the only known link for others, what is left when suppliers or whole regions
+fail, and whether errors in the graph would change the ranking. Ended, planned and paused
+relations are left out; `contested` and `uncertain` ones count only in scenarios of their
+own. `schain/analysis/flows.py` does the same for weighted tables with one layer, where
+paths and betweenness say nothing. [SOURCES.md](SOURCES.md) lists where each measure comes
+from and which rules are our own.
+
 ## Inspecting the graph in Neo4j
 
 Use Neo4j Browser at http://localhost:7474.
@@ -330,7 +341,7 @@ MATCH ()-[r:suppliesTo]->() RETURN r.evidence, r.source_doc_ids LIMIT 25;
 
 ```text
 schain/
-├── __main__.py             CLI: ingest | expand | hybrid | export | view | validate | evaluate
+├── __main__.py             CLI: ingest | expand | hybrid | export | view | analyze | validate | evaluate
 ├── config.py               config loading, include merge, search-limit precedence
 ├── pipeline.py             the per-document path shared by both modes
 ├── ingest.py               INGEST driver
@@ -353,6 +364,7 @@ schain/
 ├── sources/                retrieval providers, ranking, origin relevance, reputation
 ├── expansion/              frontier, tier queries, escalation, budgets, the EXPAND loop
 ├── distributed/            PostgreSQL leases, outbox and maintenance for many workers
+├── analysis/               resilience metrics, disruption tests and their report
 └── validation/             external reference comparison and gold-set evaluation
 ```
 

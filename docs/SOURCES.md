@@ -1,0 +1,30 @@
+# Where methods and code come from
+
+Each entry names the source, its licence, what SChain uses, and what is different here.
+"Own rule" marks a choice of this project that no source backs; it needs its own test.
+
+## Resilience metrics (`schain/analysis/`)
+
+| Part | Source | Use here |
+|---|---|---|
+| Betweenness, dominators, components, density | [NetworkX](https://github.com/networkx/networkx), BSD-3-Clause | library, optional dependency `schain[analysis]` |
+| In-degree, out-degree, betweenness as supply load, demand load and operational role | Kim, Choi, Yan, Dooley (2011), *J. Operations Management* 29, 194-211 | betweenness on ordered pairs, divided by (n-1)(n-2) |
+| Degree centralization | Kim et al. (2011), after Freeman (1979) | also given without the seeds, because a graph built from a seed is centred on it |
+| Network resilience: disruptions that leave a path, divided by all disruptions | Kim, Chen, Linderman (2015), *J. Operations Management* 33-34, 43-59 | `network_resilience`; failure probability 0.5, which the paper does not state |
+| Reachability of the seeds | adapted from availability in Zhao, Kumar, Harrison, Yen (2011), *IEEE Systems Journal* 5, 28-39 | they count demand nodes with access to supply, SChain counts suppliers with a path to a seed; fixed denominator |
+| Failure at random and by rank | Albert, Jeong, Barabasi (2000), *Nature* 406, 378-382 | the ranking is taken once, on the intact graph |
+| Herfindahl-Hirschman index, largest share | common measures of concentration, used for trade dependence in the [OECD Supply Chain Resilience Review](https://www.oecd.org/en/publications/2025/06/oecd-supply-chain-resilience-review_9930d256/full-report.html) (2025) | over all flows, and per destination and product |
+
+**Check of the 2015 paper.** Its block-diagonal and centralized networks were rebuilt from
+Fig. 3. Arcs, walks, density, mean betweenness and centralization match Table 3 for both.
+The resilience of the block-diagonal network matches too (0.11). The centralized network
+gives 0.37 here and 0.16 in the paper; the cause is unknown, so no test expects either value.
+
+Own rules:
+
+- `cut_off`: the share of suppliers that did not fail but lost every path. It separates the
+  damage that spreads from the failure itself.
+- `cuts_off`: how many suppliers depend on one company, read from the dominator tree.
+- The scenarios: `active` and `ending` relations count, `contested` and `uncertain` ones only
+  in the scenarios that name them, a paused relation never.
+- `ranking_stability`: 10 to 30% of the relations left out, or as many false ones added.

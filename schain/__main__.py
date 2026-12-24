@@ -4,6 +4,7 @@
     python -m schain expand   --config config/expansion.yaml
     python -m schain validate --config config/ingest.yaml
     python -m schain export   --config config/ingest.yaml
+    python -m schain analyze  --input data/processed/graph.json
 
 Resume is the default. Pass --restart for an explicit fresh run.
 """
@@ -156,6 +157,14 @@ def build_parser() -> argparse.ArgumentParser:
     view.add_argument("--input", required=True, type=Path, help="existing SChain graph JSON")
     view.add_argument("--output", type=Path, default=Path("outputs/graph-explorer.html"))
 
+    analyze = subparsers.add_parser(
+        "analyze", help="resilience metrics and disruption tests of an exported graph (no LLM)")
+    analyze.add_argument("--input", required=True, type=Path, help="existing SChain graph JSON")
+    analyze.add_argument("--output", type=Path, default=Path("outputs/analysis"), help="report folder")
+    analyze.add_argument("--as-of", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD")
+    analyze.add_argument("--recent-days", type=int, default=365,
+                         help="age limit of the scenario with recently confirmed relations")
+
     evaluate = subparsers.add_parser("evaluate", help="score directed triples against a held-out gold set")
     evaluate.add_argument("--config", type=Path, default=Path("config/ingest.yaml"))
     evaluate.add_argument("--gold", required=True, type=Path)
@@ -239,6 +248,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.mode == "view":
         from .viewer import main as viewer_main
         return viewer_main(["--input", str(args.input), "--output", str(args.output)])
+    if args.mode == "analyze":
+        try:
+            from .analysis.report import run as run_analysis
+        except ImportError as error:
+            logger.error('%s. Install the analysis tools: pip install "schain[analysis]"', error)
+            return 2
+        return run_analysis(
+            args.input, args.output, as_of=args.as_of, recent_days=args.recent_days)
     config = load_config(args.config)
     if args.mode == "evaluate":
         from .validation.gold import evaluate_file

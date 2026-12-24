@@ -1,0 +1,153 @@
+"""The resilience report of one exported graph: JSON, tables, charts and a readable page."""
+from __future__ import annotations
+
+import csv
+import json
+from datetime import date
+from pathlib import Path
+from typing import Any, Optional
+
+from ..checkpoint import atomic_write_json
+from . import charts
+from .disruption import ranking_stability, region_losses, removal_curves
+from .metrics import SCENARIOS, structure, supply_graph
+
+LIMITS = """\
+- The graph holds the relations that sources report. A missing route may exist and be unknown.
+- A broken path does not mean that production stops. Stock and contracts are not in the graph.
+- Ended and planned relations are left out. "uncertain" and "contested" ones count only in the
+  scenarios that name them, so their effect can be seen.
+- Density and mean degree grow with the number of texts that were read. They describe coverage,
+  not resilience."""
+
+
+def _regions(bundle: dict[str, Any]) -> dict[str, set[str]]:
+    names = {node["id"]: node.get("name") or node["id"] for node in bundle.get("nodes") or []}
+    regions: dict[str, set[str]] = {}
+    for edge in bundle.get("edges") or []:
+        if edge.get("relation") == "locatedIn":
+            regions.setdefault(names.get(edge["target"], edge["target"]), set()).add(edge["source"])
+    return regions
+
+
+def _as_of(bundle: dict[str, Any], as_of: Optional[date]) -> date:
+    metadata = bundle.get("metadata") or {}
+    stated = metadata.get("as_of") or metadata.get("generated_at")
+    return as_of or (date.fromisoformat(str(stated)[:10]) if stated else date.today())
+
+
+def analyze(
+    bundle: dict[str, Any], *, as_of: Optional[date] = None, recent_days: int = 365,
+    repeats: int = 200, seed: int = 0,
+) -> dict[str, Any]:
+    """Structure in every scenario; disruption and stability on the main one."""
+    day = _as_of(bundle, as_of)
+    graphs = {name: supply_graph(bundle, name, as_of=day, recent_days=recent_days)
+              for name in SCENARIOS}
+    main = graphs["main"]
+    described = {name: structure(graph) for name, graph in graphs.items()}
+    return {
+        "as_of": day.isoformat(), "recent_days": recent_days, "random_seed": seed,
+        "scenarios": {name: {**result["summary"], "coverage": result["coverage"]}
+                      for name, result in described.items()},
+        "companies": described["main"]["companies"],
+        "cut_relations": described["main"]["cut_relations"],
+        "removal": removal_curves(main, repeats=repeats, seed=seed),
+        "regions": region_losses(main, _regions(bundle)),
+        "ranking_stability": ranking_stability(main, repeats=max(10, repeats // 4), seed=seed),
+    }
+
+
+def _number(value: Any) -> str:
+    if value is None:
+        return "-"
+    return f"{value:.3f}" if isinstance(value, float) else str(value)
+
+
+def _table(rows: list[dict[str, Any]], columns: dict[str, str]) -> str:
+    lines = ["| " + " | ".join(columns.values()) + " |", "|" + "---|" * len(columns)]
+    lines += ["| " + " | ".join(_number(row.get(key)).replace("|", "/") for key in columns) + " |"
+              for row in rows]
+    return "\n".join(lines)
+
+
+def render(result: dict[str, Any], top: int = 10) -> str:
+    """The report as Markdown. Every number is taken from ``result``."""
+    main = result["scenarios"]["main"]
+    critical = [row for row in result["companies"] if row["cuts_off"] and not row["seed"]][:top]
+    parts = [
+        "# Resilience of the supply graph", f"State on {result['as_of']}.",
+        f"{main['suppliers_with_a_path']} of {main['companies'] - main['seeds']} companies have a "
+        f"known supply path to a seed. {main['companies_that_cut_others_off']} of them are the only "
+        "known link for at least one other supplier.",
+        "## Scenarios",
+        _table([{"name": name, **row} for name, row in result["scenarios"].items()], {
+            "name": "scenario", "companies": "companies", "relations": "relations",
+            "suppliers_with_a_path": "suppliers with a path", "mean_path_length": "mean path",
+            "max_path_length": "longest path", "largest_component": "largest connected part",
+            "companies_that_cut_others_off": "critical companies",
+            "centralization": "centralization",
+            "centralization_without_seeds": "without seeds"}),
+        "## Companies whose failure cuts others off",
+        _table(critical, {"name": "company", "tier": "tier", "cuts_off": "suppliers cut off",
+                          "betweenness": "betweenness", "suppliers": "suppliers",
+                          "customers": "customers"}) if critical else
+        "None: every supplier has a second known route or supplies a seed directly.",
+        "## Failure of a growing share of the suppliers",
+        '"reachable" is the share of the original suppliers that still has a path; a failed '
+        'supplier counts as lost. "cut off" is the share of the suppliers that did not fail '
+        "but lost every path.",
+        _table([row for row in result["removal"] if round(row["removed_share"] * 100) % 10 == 0], {
+            "strategy": "failure", "removed_share": "removed", "reachable": "reachable",
+            "low": "5%", "high": "95%", "cut_off": "cut off",
+            "largest_component": "largest connected part"}),
+    ]
+    if result["regions"]:
+        parts += ["## Failure of a whole region", _table(result["regions"][:top], {
+            "region": "region", "companies": "companies", "reachable": "reachable",
+            "cut_off": "cut off"})]
+    if result["ranking_stability"]:
+        parts += [
+            "## Would errors in the graph change the ranking?",
+            "Share of the first places that stays when relations are missing or false.",
+            _table(result["ranking_stability"], {
+                "measure": "ranking", "error": "error", "share": "relations changed",
+                "places": "places", "kept": "kept", "low": "5%"})]
+    return "\n\n".join([*parts, "## Limits", LIMITS]) + "\n"
+
+
+def write_report(bundle: dict[str, Any], folder: Path, **options: Any) -> dict[str, Any]:
+    result = analyze(bundle, **options)
+    folder.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(folder / "resilience.json", result)
+    (folder / "resilience.md").write_text(render(result), encoding="utf-8")
+    if result["companies"]:
+        with (folder / "companies.csv").open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(result["companies"][0]))
+            writer.writeheader()
+            writer.writerows(result["companies"])
+    if result["scenarios"]["main"]["suppliers_with_a_path"]:
+        labels = {"random": "random", "degree": "most connected first", "betweenness": "highest betweenness first"}
+        curves = {
+            label: [{"removed_share": 0.0, "reachable": 1.0, "low": 1.0, "high": 1.0}]
+            + [row for row in result["removal"] if row["strategy"] == name]
+            for name, label in labels.items()}
+        charts.lines(
+            {label: ([row["removed_share"] for row in rows], [row["reachable"] for row in rows])
+             for label, rows in curves.items()},
+            folder / "removal", title="Suppliers that still reach a seed company",
+            x_label="suppliers that failed", y_label="suppliers with a path",
+            percent_x=True, percent_y=True,
+            band=("random", [row["low"] for row in curves["random"]],
+                  [row["high"] for row in curves["random"]]))
+    return result
+
+
+def run(input_path: Path, folder: Path, **options: Any) -> int:
+    bundle = json.loads(input_path.read_text(encoding="utf-8"))
+    if not isinstance(bundle, dict) or not isinstance(bundle.get("edges"), list):
+        raise ValueError(f"{input_path} is not an exported SChain graph")
+    result = write_report(bundle, folder, **options)
+    print(json.dumps({"report": str(folder / "resilience.md"),
+                      "main": result["scenarios"]["main"]}, indent=2))
+    return 0

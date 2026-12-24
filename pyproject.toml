@@ -25,6 +25,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+analysis = ["networkx>=3.2", "matplotlib>=3.8"]   # python -m schain analyze
 postgres = ["psycopg[binary,pool]>=3.2,<4.0"]
 
 [project.scripts]
