@@ -130,6 +130,10 @@ expansion:
        hydroxide, carbonate, concentrate, MHP, matte, refinery, refining, smelter, mine,
        mining, extraction, ore, brine, spodumene, laterite]
 
+  # An industry profile (config/profiles/, --profile) replaces the seeds, this vocabulary,
+  # the keywords and the queries below, and can limit the search to some sites
+  # (retrieval.allowed_sites).
+
   # Query limits resolve field by field, closest value wins:
   #     search.defaults  <  tier defaults  <  per-query override
   # max_results is a candidate ceiling PER PROVIDER, PER QUERY - not a document target.

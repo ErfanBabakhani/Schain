@@ -94,6 +94,7 @@ def extract_graph(
     integrity_failures: list[dict[str, Any]] | None = None,
     audit=None,
     supply_details: bool = False,
+    chunk_selection: dict[str, Any] | None = None,
 ) -> tuple[Neo4jGraph, dict[str, int]]:
     """Extract a graph from one normalized document record.
 
@@ -124,7 +125,19 @@ def extract_graph(
     all_chunks = list(chunks.chunks)
     available = len(chunks.chunks)
     selection = "all"
-    if max_chunks_per_document is not None and available > max_chunks_per_document:
+    if (chunk_selection or {}).get("method", "all") != "all":
+        from ..retrieval.select import select_chunks
+        from .relation_evidence import load_relation_evidence
+
+        kept = select_chunks(
+            document["text"], [chunk.text for chunk in all_chunks], chunk_selection,
+            policy=load_relation_evidence(evidence_policy_file), names=[origin_name] if origin_name else [])
+        if len(kept) < available:
+            selection = chunk_selection["method"]
+            chunks.chunks = [all_chunks[index] for index in kept]
+            logger.info("doc %s: reading %d of %d chunks (%s); the others are unexamined",
+                        document["doc_id"], len(kept), available, selection)
+    if max_chunks_per_document is not None and len(chunks.chunks) > max_chunks_per_document:
         selected_chunks = chunks.chunks
         selection = "original_order"
         if origin_name:
@@ -157,7 +170,8 @@ def extract_graph(
                 character_count=len(chunk.text), chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
                 disposition="processed" if processed else "omitted",
-                omission_reason=(None if processed else "max_chunks_per_document_cap"),
+                omission_reason=(None if processed else "chunk_selection"
+                                 if selection in ("random", "bm25") else "max_chunks_per_document_cap"),
                 selection_strategy=selection,
                 source_text=chunk.text if audit.capture_content else None,
             )
@@ -167,6 +181,9 @@ def extract_graph(
         extraction_chunk_indices=[chunk.index for chunk in chunks.chunks],
         extraction_coverage="partial" if available > len(chunks.chunks) else "complete",
         extraction_chunk_selection=selection,
+        # Overlaps are sent twice, so this is what the model really reads.
+        extraction_characters=sum(len(chunk.text) for chunk in chunks.chunks),
+        extraction_characters_available=sum(len(chunk.text) for chunk in all_chunks),
         extraction_calls=0, extraction_cache_hits=0, extraction_retries=0,
         extraction_retry_reasons={}, extraction_first_failure_reasons={},
     )

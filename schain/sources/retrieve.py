@@ -428,6 +428,29 @@ def load_search_results(path, search_ids: list[str]) -> list[SearchResult]:
     ]
 
 
+# --- allowed sites -----------------------------------------------------------------
+
+
+def allowed_sites(config: dict[str, Any]) -> list[str]:
+    """Hosts the user limits the search to; empty means the whole web."""
+    sites = ((config.get("expansion") or {}).get("retrieval") or {}).get("allowed_sites") or []
+    return sorted({host for site in sites if (host := normalize_host(str(site)))})
+
+
+def limit_to_sites(query: str, provider: str, sites: list[str]) -> str:
+    """Ask the provider for these sites only, where it can. The results are checked anyway."""
+    if not sites or len(sites) > 8 or provider not in ("google_news", "general_web"):
+        return query
+    return f"{query} ({' OR '.join(f'site:{site}' for site in sites)})"
+
+
+def from_allowed_site(result: SearchResult, sites: list[str]) -> bool:
+    url = result.canonical_source_url or (
+        result.publisher_url if _is_google_wrapper(result.url) else result.url)
+    host = normalize_host(url) if url else None
+    return not sites or bool(host) and any(host == site or host.endswith("." + site) for site in sites)
+
+
 # --- retrieval ---------------------------------------------------------------------
 
 
@@ -622,6 +645,7 @@ async def retrieve_async(
     query_specs = build_escalation_queries(
         config, entity_name, tier, llm=llm, stages=stages, aliases=query_variants,
     )
+    sites = allowed_sites(config)
     stage_by_query = {
         " ".join((spec.get("query") or "").split()).casefold(): spec.get("escalation_stage")
         for spec in query_specs
@@ -629,6 +653,9 @@ async def retrieve_async(
     for spec in query_specs:
         query = spec["query"]
         for provider in spec.get("providers", []):
+            query = limit_to_sites(spec["query"], provider, sites)
+            stage_by_query.setdefault(
+                " ".join(query.split()).casefold(), spec.get("escalation_stage"))
             if provider not in PROVIDERS:
                 logger.warning("unknown provider %r in config, skipping", provider)
                 continue
@@ -676,7 +703,7 @@ async def retrieve_async(
                                     query, state.DONE, count)
 
         cached = load_search_results(results_path, cached_ids)
-        combined = cached + fresh
+        combined = [result for result in cached + fresh if from_allowed_site(result, sites)]
         if cached_ids:
             logger.info("%d query result set(s) reused from a previous run", len(cached_ids))
         for rank, result in enumerate(combined, start=1):

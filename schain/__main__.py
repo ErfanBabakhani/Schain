@@ -24,7 +24,7 @@ from neo4j_graphrag.exceptions import LLMGenerationError
 
 from . import state
 from .config import (
-    load_config, storage_path, log_effective_expansion_config, save_settings,
+    apply_profile, load_config, storage_path, log_effective_expansion_config, save_settings,
     validate_expansion_config,
 )
 from .durable import DurableCheckpointManager
@@ -47,6 +47,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     def add_common(sub: argparse.ArgumentParser, default_config: str) -> None:
         sub.add_argument("--config", type=Path, default=Path(default_config))
+        sub.add_argument("--profile", type=Path, default=None,
+                         help="industry profile: seeds, vocabulary, queries and allowed sites "
+                              "(config/profiles/)")
         lifecycle = sub.add_mutually_exclusive_group()
         lifecycle.add_argument(
             "--restart", "--new-run", dest="restart", action="store_true",
@@ -125,6 +128,11 @@ def build_parser() -> argparse.ArgumentParser:
     hybrid.add_argument("--input", type=Path, default=None, help="file or directory")
     add_document_date(hybrid)
     add_expansion_overrides(hybrid)
+    hybrid.add_argument(
+        "--fill-gaps", type=int, default=0, metavar="N",
+        help="first search for companies without a supplier, then for up to N relations of the "
+             "documents that are old or have one source",
+    )
     names = hybrid.add_mutually_exclusive_group()
     names.add_argument(
         "--allow-name", action="append", default=None, metavar="NAME",
@@ -307,6 +315,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         return run_grain(args.table, args.output, news=args.news, periods=periods,
                          llm=build_llm(load_config(args.config)) if args.events else None)
     config = load_config(args.config)
+    if getattr(args, "profile", None):
+        try:
+            config = apply_profile(config, args.profile)
+        except (ValueError, OSError) as error:
+            logger.error("%s", error)
+            return 2
     if args.mode == "evaluate":
         from .validation.gold import evaluate_file
         facts_path = storage_path(config, "extracted_facts")
@@ -466,6 +480,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             summary = run_hybrid(
                 config, connection, llm, ontology, driver, args.input,
                 checkpoint_manager=checkpoint_manager, judge_llm=judge_llm,
+                fill_gaps=args.fill_gaps,
             )
         elif args.mode == "update":
             from .weekly.update import run_update

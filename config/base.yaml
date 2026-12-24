@@ -63,6 +63,16 @@ ingest:
   # Applies to both INGEST and EXPAND.
   on_error: RAISE
 
+# Read only a part of a long document. An experiment, off by default: it helps only when
+# most of a document is about other things. scripts/retrieval_check.py measures it without a
+# model. A part that was not read is unexamined, not "no relation".
+chunk_selection:
+  method: all                  # all | bm25 | random (the control)
+  share: 0.5                   # at most this share of the text
+  min_characters: 12000        # shorter documents are always read completely
+  neighbours: 1                # chunks before and after a chosen one
+  seed: 0
+
 # --- fact validation ---------------------------------------------------------------
 
 # Ontology gate + selective evidence entailment (before edge aggregation).

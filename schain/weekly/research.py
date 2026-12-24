@@ -87,3 +87,18 @@ def rank_relations(
                "priority_parts": {part: round(parts[part][i], 3) for part in PARTS}}
               for i, row in enumerate(rows)]
     return sorted(scored, key=lambda row: (-row["priority"], row["edge_key"]))
+
+
+def gaps_first(
+    relations: Iterable[dict[str, Any]], day: date, *, seeds: Iterable[str] = (),
+    checked: Mapping[str, date] = {}, stale_days: int = 365,
+) -> list[dict[str, Any]]:
+    """The order for filling the gaps of documents: stale relations, then those with one source."""
+    def gap(row: dict[str, Any]) -> int:
+        last = _date(row.get("last_confirmed"))
+        if last is None or (day - last).days > stale_days:
+            return 0
+        return 1 if int(row.get("document_count") or 0) <= 1 else 2
+
+    return sorted((row for row in rank_relations(relations, day, seeds=seeds, checked=checked)
+                   if gap(row) < 2), key=gap)

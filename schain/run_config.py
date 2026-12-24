@@ -62,6 +62,8 @@ def _safe_config(config: dict[str, Any]) -> dict[str, Any]:
         "validation", "source_reputation", "verification", "judge_llm",
     ) if key in config})
     safe["ontology"] = _safe(load_ontology(config))
+    if (config.get("chunk_selection") or {}).get("method", "all") != "all":
+        safe["chunk_selection"] = _safe(config["chunk_selection"])
     if config.get("llm", {}).get("provider") == "local" and os.environ.get("SCHAIN_VLLM_MODEL"):
         safe.setdefault("llm", {})["local_model_weights_override"] = os.environ["SCHAIN_VLLM_MODEL"]
     return safe
@@ -81,6 +83,7 @@ def _identity(safe: dict[str, Any], policy_hash: str | None) -> dict[str, Any]:
         "validation": safe.get("validation", {}), "ontology": safe.get("ontology", {}),
         "relation_policy_sha256": policy_hash, "code_version": __version__,
         **({"judge_llm": judge} if judge else {}),
+        **({"chunk_selection": safe["chunk_selection"]} if "chunk_selection" in safe else {}),
     }
 
 

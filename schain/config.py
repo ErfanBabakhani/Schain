@@ -86,6 +86,36 @@ def load_config(path: str | Path, _seen: Optional[set[Path]] = None) -> dict[str
     return config
 
 
+def apply_profile(config: dict[str, Any], path: str | Path) -> dict[str, Any]:
+    """Lay an industry profile over a config: where to start and what to look for.
+
+    A profile cannot change models, rules or storage, so two industries stay comparable.
+    Its seeds, vocabulary and queries replace the ones of the config instead of adding to them.
+    """
+    profile = _read_yaml(resolve_path(path))
+    allowed = {"description", "seeds", "vocabulary", "keywords", "queries", "allowed_sites"}
+    if unknown := set(profile) - allowed:
+        raise ValueError(f"{Path(path).name}: a profile cannot set {', '.join(sorted(map(str, unknown)))}")
+    config = copy.deepcopy(config)
+    expansion = config.setdefault("expansion", {})
+    if "seeds" in profile:
+        config["seeds"] = {"profile": list(profile["seeds"] or [])}
+    if "vocabulary" in profile:
+        expansion["vocabulary"] = profile["vocabulary"]
+    if "keywords" in profile:
+        expansion.setdefault("relevance", {})["keywords"] = profile["keywords"]
+    if "queries" in profile:
+        queries = [str(query) for query in profile["queries"] or []]
+        if not queries or any("{entity}" not in query for query in queries):
+            raise ValueError(f"{Path(path).name}: every query needs {{entity}}, the company to search for")
+        for tier in ((expansion.get("search") or {}).get("tiers") or {}).values():
+            if tier.get("expand", True):
+                tier["queries"] = [{"query": query} for query in queries]
+    if "allowed_sites" in profile:
+        expansion.setdefault("retrieval", {})["allowed_sites"] = profile["allowed_sites"]
+    return config
+
+
 def storage_path(config: dict[str, Any], key: str) -> Path:
     """Resolve one entry of the ``storage:`` block, creating its parent directory."""
     storage = config.get("storage", {})

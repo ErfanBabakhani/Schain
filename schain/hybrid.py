@@ -149,6 +149,16 @@ def _without_supplier(edges: dict[str, dict], companies: dict[str, str]) -> dict
 _SAYS = {"active": "supplies", "ending": "supplies", "ended": "ended", "planned": "planned"}
 
 
+def document_gaps(config: dict[str, Any], connection) -> set[str]:
+    """Companies in the documents for which no current supplier is known."""
+    facts = load_facts(config)
+    if facts.empty:
+        return set()
+    from_files = facts[facts.content_source == FILE_SOURCE]
+    return set(_without_supplier(
+        _supply_edges(facts, config, connection), dict.fromkeys(_company_ids(from_files), "")))
+
+
 def coverage_report(
     config: dict[str, Any], connection, withheld: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
@@ -219,8 +229,13 @@ def coverage_report(
 def run_hybrid(
     config: dict[str, Any], connection, llm, ontology: dict[str, Any], driver=None,
     input_path: Optional[Path] = None, checkpoint_manager=None, judge_llm=None,
+    fill_gaps: int = 0,
 ) -> dict[str, Any]:
-    """INGEST, then EXPAND on the same checkpoint, then compare the two kinds of evidence."""
+    """INGEST, then EXPAND on the same checkpoint, then compare the two kinds of evidence.
+
+    With ``fill_gaps`` the web is first asked about companies of the documents without a
+    supplier, and at the end about up to that many relations that are old or rest on one source.
+    """
     validate_hybrid(config, input_path)
     # Before the first document, so that none looks like a leftover of an unknown run.
     ensure_run_snapshot(config)
@@ -246,7 +261,21 @@ def run_hybrid(
         withheld_companies=(
             (lambda: set(withheld_companies(config, connection, ontology))) if private else None
         ),
+        first_companies=(lambda: document_gaps(config, connection)) if fill_gaps else None,
     )
+    if fill_gaps:
+        from .weekly.research import gaps_first
+        from .weekly.update import search_again, settle
+
+        details: dict[str, Any] = {"searched": []}
+        day = as_of_date(config)
+        failures = search_again(
+            config, connection, llm, ontology, driver,
+            storage_path(config, "state_db").parent / "gap_searches" / day.isoformat(), day,
+            fill_gaps, judge_llm, details, rank=gaps_first)
+        settle(config, connection)
+        summary["documents_failed"] = int(summary.get("documents_failed") or 0) + failures
+        summary["gap_searches"] = details["searched"]
     withheld = withheld_companies(config, connection, ontology)
     report = coverage_report(config, connection, withheld)
     report_path = storage_path(config, "state_db").with_name("hybrid_report.json")

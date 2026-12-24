@@ -5,11 +5,14 @@ rule can answer; how often SChain is not sure is reported next to it, not hidden
 """
 from __future__ import annotations
 
+import json
 import random
 import statistics
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any, Callable, Optional
 
+from ..names import normalization_key
 from .research import rank_relations
 from .rules import HOLDS, RULES, Claim, schain_state, visible
 from .synthetic import Relation, World, make_world
@@ -212,3 +215,36 @@ def _search_weekly(
 def _row(relation: Relation, state: dict[str, Any], claims: dict[str, Claim]) -> dict[str, Any]:
     return {**state, "edge_key": relation.key, "subject_id": relation.supplier,
             "object_id": relation.customer, "document_count": len(claims)}
+
+
+def score_weeks(truth_file: Path, weeks: Path) -> dict[str, Any]:
+    """Score the week folders of ``update`` on the texts of ``synthetic.write_texts``.
+
+    A relation counts from the first week in which the graph shows it; how many never appear
+    is reported as well, because those are lost in reading and not in time.
+    """
+    folders = sorted(path for path in weeks.iterdir() if (path / "relations.json").exists())
+    days = [date.fromisoformat(folder.name) for folder in folders]
+    graphs = []
+    for folder in folders:
+        rows = json.loads((folder / "relations.json").read_text(encoding="utf-8")).values()
+        graphs.append({(normalization_key(row["supplier"]), normalization_key(row["customer"])):
+                       row["supply_state"] for row in rows})
+    relations, known, answers, states = [], {}, {}, []
+    for number, item in enumerate(json.loads(truth_file.read_text(encoding="utf-8"))["relations"]):
+        relation = Relation(str(number), item["supplier_names"][0], item["customer"], [
+            (date.fromisoformat(start), date.fromisoformat(end) if end else None)
+            for start, end in item["periods"]])
+        keys = [(normalization_key(name), normalization_key(item["customer"]))
+                for name in item["supplier_names"]]
+        # After a change of name the relation may stand under either one.
+        seen = [next((graph[key] for key in reversed(keys) if key in graph), None) for graph in graphs]
+        relations.append(relation)
+        answers[relation.key] = [HOLDS.get(state, False) for state in seen]
+        first = next((day for day, state in zip(days, seen) if state), None)
+        if first:
+            known[relation.key] = first
+            states += [state for state in seen if state]
+    return {**score(relations, days, answers, known), "relations": len(relations),
+            "relations_never_found": len(relations) - len(known),
+            "unsure_share": _ratio(sum(state in UNSURE for state in states), len(states))}

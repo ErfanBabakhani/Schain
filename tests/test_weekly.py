@@ -17,7 +17,7 @@ from schain.sources.base import SearchResult
 from schain.weekly import update as weekly
 from schain.weekly.graphiti_rule import Edge, apply_temporal_invalidation
 from schain.weekly.replay import compare_rules, compare_search
-from schain.weekly.research import importance, rank_relations
+from schain.weekly.research import gaps_first, importance, rank_relations
 from schain.weekly.rules import HOLDS, RULES, atom_inspired, graphiti_inspired, latest_wins, static
 from schain.weekly.synthetic import World, company_name, make_world, write_report, write_texts
 
@@ -199,7 +199,7 @@ def web(monkeypatch):
 
 def test_the_search_finds_an_ending_once(config, db, ontology, docs, web):
     pages, asked = web
-    config["weekly"]["providers"] = ["google_news"]
+    config["relation_search"]["providers"] = ["google_news"]
     config["hybrid"]["search_private_names"] = True
     write(docs, "a.txt", "2026-11-30", SUPPLIES)
     pages += [("Alpha leaves", "https://news.example.com/1", ENDED, "2026-12-08"),
@@ -227,7 +227,7 @@ def test_a_failed_search_is_not_a_check(config, db, ontology, docs, monkeypatch)
         raise RuntimeError("no answer")
 
     monkeypatch.setitem(weekly.PROVIDERS, "google_news", broken)
-    config["weekly"]["providers"] = ["google_news"]
+    config["relation_search"]["providers"] = ["google_news"]
     config["hybrid"]["search_private_names"] = True
     write(docs, "a.txt", "2026-11-30", SUPPLIES)
     _, changes, _ = week(config, db, ontology, "2026-12-10", docs, searches=1)
@@ -257,6 +257,14 @@ def test_stale_and_doubtful_relations_come_first_and_a_check_sends_them_back():
     assert [r["edge_key"] for r in rank_relations(rows, day)] == ["doubt", "stale", "fresh"]
     later = rank_relations(rows, day, checked={"stale": date(2026, 12, 17)})
     assert later[-1]["edge_key"] == "stale"
+
+
+def test_gaps_are_stale_relations_and_then_single_sources():
+    rows = [relation("well known", "a", "s"), relation("one source", "b", "s", document_count=1),
+            relation("old", "c", "s", last_confirmed="2024-01-01"),
+            relation("undated", "d", "s", last_confirmed=None)]
+    order = [row["edge_key"] for row in gaps_first(rows, date(2026, 12, 24))]
+    assert set(order[:2]) == {"old", "undated"} and order[2:] == ["one source"]
 
 
 # --- the experiments ------------------------------------------------------------------

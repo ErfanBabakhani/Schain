@@ -393,6 +393,7 @@ def run_expand(
     initialize_seeds: bool = True, retrieval_checkpoint=None,
     document_checkpoint_sink=None, judge_llm=None,
     withheld_companies: Optional[Callable[[], set[str]]] = None,
+    first_companies: Optional[Callable[[], set[str]]] = None,
 ) -> dict[str, Any]:
     """Expand under persisted budgets; all accepted facts survive scheduling stops.
 
@@ -402,6 +403,7 @@ def run_expand(
     ``withheld_companies`` returns the queued companies that must not be searched now. It
     is asked again before every company, because a web page may name one in the meantime.
     They stay pending, so a later run that is allowed to search them picks them up.
+    ``first_companies`` returns companies to search before all others, whatever their tier.
     """
     ensure_run_snapshot(config)
     expansion, runtime = config.get("expansion", {}), config.get("runtime", {})
@@ -518,6 +520,14 @@ def run_expand(
                 effective_allowed = (
                     searchable if effective_allowed is None else effective_allowed & searchable
                 )
+            if first_companies is not None:
+                waiting = {item["entity_key"] for item in connection.execute(
+                    "SELECT entity_key FROM frontier WHERE status=? AND expandable=1 AND tier<?",
+                    (state.PENDING, max_tier)).fetchall()}
+                urgent = first_companies() & waiting
+                if effective_allowed is not None:
+                    urgent &= effective_allowed
+                effective_allowed = urgent or effective_allowed
             row = state.next_frontier_entity(
                 connection, max_tier,
                 max_expandable_entities_by_tier=scheduling_batch_sizes(expansion),

@@ -73,6 +73,8 @@ Google Colab. Resume is the default: rerun the same command to continue.
 | `--document-date YYYY-MM-DD` | date of the documents, for files that do not state one themselves (ingest, hybrid, update) |
 | `--as-of YYYY-MM-DD` · `--search N` · `--discover` | the day of the graph; search again for N known relations; look for new suppliers (update) |
 | `--allow-name NAME` · `--search-private-names` | also search one company, or every company, known only from your documents (hybrid) |
+| `--fill-gaps N` | first search for companies without a supplier, then for N old or single-source relations (hybrid) |
+| `--profile FILE` | industry profile: seeds, vocabulary, queries and allowed sites, see `config/profiles/` |
 | `--log-level DEBUG` | more detail per step |
 
 Commands that need no model:

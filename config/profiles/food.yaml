@@ -1,0 +1,29 @@
+# Industry profile: food companies and their ingredients.
+#
+#   python -m schain expand --profile config/profiles/food.yaml
+#   python -m schain hybrid --profile config/profiles/food.yaml --input docs/ --seed "General Mills"
+#
+# An example of what a profile can set. It changes where the search starts and what it looks
+# for, never the model, the rules or the ontology. Use a separate storage folder per industry.
+# Not yet tested on real searches.
+
+description: Food companies, grain and ingredients
+seeds: [General Mills, Barilla, Grupo Bimbo]
+
+vocabulary:                    # widens the relevance filter; never sent as a query
+  components: [flour, malt, starch, vegetable oil, sweetener, packaging]
+  materials: [wheat, corn, soybeans, barley, sorghum, rice, sugar]
+  upstream: [grain elevator, mill, milling, crushing plant, grower, cooperative, export terminal]
+
+keywords: [supplier, suppliers, supply, supplies, sourcing, sources, procurement, contract,
+           agreement, deliver, ingredient]
+
+queries:                       # {entity} is the company to search for
+  - 'supplies "{entity}"'
+  - '"supplier to" "{entity}"'
+  - '"{entity}" ingredient suppliers'
+  - '"{entity}" sources wheat OR corn OR sugar from'
+  - '"{entity}" supply agreement'
+  - '"{entity}" sustainable sourcing report suppliers'
+
+allowed_sites: []              # for example [reuters.com, world-grain.com]; empty = whole web

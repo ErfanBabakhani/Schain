@@ -25,6 +25,15 @@ hybrid:
   search_private_names: false
   allowed_names: []
 
+# The search for relations that are already known (hybrid --fill-gaps N, update --search N).
+relation_search:
+  providers: [google_news, general_web]
+  queries:
+    - '"{supplier}" "{customer}" supply'
+    - '"{supplier}" "{customer}" supply ends OR cancelled OR replaced OR suspended OR terminated'
+  results_per_query: 10
+  documents_per_relation: 3        # read at most this many per relation, newest first
+
 # Its own checkpoint, so it never mixes with an INGEST or EXPAND experiment.
 storage:
   raw_documents: data/hybrid/raw/documents.jsonl

@@ -613,6 +613,7 @@ def process_document(
                 audit=audit,
                 supply_details=bool(
                     (config.get("temporal") or {}).get("read_products_and_changes", False)),
+                chunk_selection=config.get("chunk_selection"),
             )
             summary.update(extraction_metrics)
             save_extraction(

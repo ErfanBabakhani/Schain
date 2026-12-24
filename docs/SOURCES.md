@@ -84,3 +84,19 @@ today" our rule is not better than the Graphiti-inspired one. It is wrong less o
 running relations than the rules that find more endings, and it says where it is not sure: of the
 relations it calls contested half are still running, of the uncertain ones about one in six. An
 announced end without a date stays `ending` and is marked for review; half of these have ended.
+
+## Choice of chunks (`schain/retrieval/`)
+
+| Part | Source | Use here |
+|---|---|---|
+| Ranking | Robertson and Zaragoza 2009, Okapi BM25; read for comparison: [rank_bm25](https://github.com/dorianbrown/rank_bm25), commit `47aa3ddf`, Apache-2.0 | written again in 15 lines with an idf that cannot be negative, because a common word would otherwise count against a chunk |
+
+Own rules: the time words; the opening is always read; neighbours of a chosen chunk; the three
+conditions for using it, fixed before the first measurement. All labelled texts are short, so the
+long ones in the check are made: short texts joined (hard) or buried in unrelated text (easy).
+Real annual reports will lie between the two.
+
+## Industry profiles, allowed sites, gaps
+
+No outside method. A profile cannot change models, rules, ontology or storage. Own rule for the
+gaps of documents: companies without a supplier, then stale relations, then single sources.

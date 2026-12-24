@@ -12,7 +12,7 @@ import json
 import logging
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from .. import state
 from ..checkpoint import atomic_write_json
@@ -27,8 +27,9 @@ from ..run_config import snapshot_path
 from ..sources.base import SearchResult, build_client
 from ..sources.origin import origin_name_variants
 from ..sources.retrieve import (
-    PROVIDERS, _add_full_text, _company_aliases, _run_query, append_search_results,
-    document_kwargs_from_result, enrich_search_results, load_search_results, mentions_entity,
+    PROVIDERS, _add_full_text, _company_aliases, _run_query, allowed_sites, append_search_results,
+    document_kwargs_from_result, enrich_search_results, from_allowed_site, limit_to_sites,
+    load_search_results, mentions_entity,
 )
 from .research import rank_relations
 from .snapshot import relation_rows, write_week
@@ -56,13 +57,13 @@ def run_update(
                                  document_date, checkpoint_manager, judge_llm, details)
         summary["ingest"] = ingest
         summary["documents_failed"] += ingest["documents_failed"]
-    _settle(config, connection)
+    settle(config, connection)
 
     if searches:
-        failed = _search_again(config, connection, llm, ontology, driver, folder, day, searches,
+        failed = search_again(config, connection, llm, ontology, driver, folder, day, searches,
                                judge_llm, details)
         summary["documents_failed"] += failed
-        _settle(config, connection)
+        settle(config, connection)
     if discover:
         from ..expansion.loop import run_expand
         expand = run_expand(
@@ -72,7 +73,7 @@ def run_update(
         summary["discover"] = {key: expand.get(key) for key in (
             "documents_processed", "documents_failed", "facts", "stop_reason")}
         summary["documents_failed"] += int(expand.get("documents_failed") or 0)
-        _settle(config, connection)
+        settle(config, connection)
 
     changes = write_week(config, folder, day, details)
     if driver is not None:
@@ -99,7 +100,7 @@ def _restore_run(config: dict[str, Any], connection, ontology: dict[str, Any]) -
         config.setdefault("expansion", {}).setdefault("retrieval", {})["alias_query_max"] = 0
 
 
-def _settle(config: dict[str, Any], connection) -> None:
+def settle(config: dict[str, Any], connection) -> None:
     """Dates of repeated sentences, the customers of new files, then all states and tiers."""
     keep_first_dates(config, connection)
     if not link_documents_to_customers(config, connection):
@@ -139,7 +140,7 @@ def _seeds(connection) -> list[str]:
 
 def _plan(
     config: dict[str, Any], connection, ontology: dict[str, Any], folder: Path, day: date,
-    searches: int, details: dict[str, Any],
+    searches: int, details: dict[str, Any], rank: Callable = rank_relations,
 ) -> list[dict[str, Any]]:
     """The relations to search this week. Kept in a file, so a rerun asks the same ones."""
     path = folder / "searches.json"
@@ -156,7 +157,7 @@ def _plan(
     checked = {key: date.fromisoformat(value) for key, value in
                state.relation_checks(connection, day.isoformat()).items()}
     planned = {item["edge_key"] for item in plan}
-    for row in rank_relations(rows, day, seeds=_seeds(connection), checked=checked):
+    for row in rank(rows, day, seeds=_seeds(connection), checked=checked):
         if len(plan) >= searches:
             break
         if row["edge_key"] not in planned:
@@ -167,14 +168,15 @@ def _plan(
     return plan[:searches]
 
 
-def _search_again(
+def search_again(
     config, connection, llm, ontology, driver, folder: Path, day: date, searches: int,
-    judge_llm, details: dict[str, Any],
+    judge_llm, details: dict[str, Any], rank: Callable = rank_relations,
 ) -> int:
+    """Search for known relations, read what is new, and return the number of failures."""
     folder.mkdir(parents=True, exist_ok=True)
-    limit = int((config.get("weekly") or {}).get("documents_per_relation", 3))
+    limit = int((config.get("relation_search") or {}).get("documents_per_relation", 3))
     failed = 0
-    for item in _plan(config, connection, ontology, folder, day, searches, details):
+    for item in _plan(config, connection, ontology, folder, day, searches, details, rank):
         tier = connection.execute(
             "SELECT tier FROM frontier WHERE entity_key = ?", (item["object_id"],)).fetchone()
         tier = int(tier["tier"]) if tier else None
@@ -216,7 +218,7 @@ async def _find_reports(
     One neutral query and one about an ending, so that the search does not only look for
     the end of a relation. The second value is False when a provider failed.
     """
-    settings = config.get("weekly") or {}
+    settings = config.get("relation_search") or {}
     sources = (config.get("expansion") or {}).get("sources") or {}
     concurrency = config.get("concurrency") or {}
     retrieval = (config.get("expansion") or {}).get("retrieval") or {}
@@ -226,10 +228,12 @@ async def _find_reports(
     # The week is part of the key: next week the same words are a new search.
     key = f"{item['edge_key']}@{day.isoformat()}"
     cached, found, complete = [], [], True
+    sites = allowed_sites(config)
     async with build_client(concurrency.get("http_timeout_seconds", 20)) as client:
         for template in settings.get("queries") or []:
-            query = template.format(supplier=item["subject_name"], customer=item["object_name"])
+            words = template.format(supplier=item["subject_name"], customer=item["object_name"])
             for provider in settings.get("providers") or []:
+                query = limit_to_sites(words, provider, sites)
                 options = sources.get(provider) or {}
                 if provider not in PROVIDERS or not options.get("enabled", False):
                     continue
@@ -250,7 +254,8 @@ async def _find_reports(
                 state.record_search(connection, sid, key, tier or 0, provider, query,
                                     state.DONE, len({result.url for result in batch}))
                 found += batch
-        results = _on_time(load_search_results(path, cached) + found, day)
+        results = _on_time([result for result in load_search_results(path, cached) + found
+                            if from_allowed_site(result, sites)], day)
         await _add_full_text(
             client, semaphore, results, sources,
             max_title_lookups=int(retrieval.get("max_title_lookups_per_entity", 3)))

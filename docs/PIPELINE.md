@@ -30,7 +30,9 @@ seed that only the documents name becomes Tier 1. Then the web search of `EXPAND
   with the web), and which companies had no known supplier before and after.
 
 Both kinds of evidence count the same, and the dates decide the state of a relation. Search
-effort is that of `EXPAND`; the gaps in the documents are reported, not searched first.
+effort is that of `EXPAND`; the gaps in the documents are reported. With `--fill-gaps N` they
+are also searched first: companies without a known supplier, then up to N relations whose last
+confirmation is over a year old, then those with one source.
 
 Smoke, deep discovery, Colab and distributed runs are all `EXPAND` with a different
 configuration; see [config/README.md](../config/README.md).
@@ -124,6 +126,19 @@ relation, or a dozen entities and several relations. Long documents are split by
 configured chunking; after chunks are combined, repeated entities and facts collapse (a
 fact id is derived from document, canonical endpoints, relation, evidence sentence and
 reported event), and evidence is retained.
+
+## Reading only a part of a long document
+
+`chunk_selection` (off by default) picks chunks before extraction: `bm25` by words that announce
+supply or a change of it, `random` as the control with the same limit. The opening of the
+document and the neighbours of a chosen chunk are kept. What was left out is unexamined.
+
+`scripts/retrieval_check.py` measures, without a model, how many of the sentences that prove a
+label survive. It may be tried with the model only if it saves 30% of the text, loses at most
+2 points of recall and misses no further ending. Reading half of the text, `bm25` keeps 99% of
+the proofs when a short report is buried in 40,000 characters about other things, and 53% when
+the whole document is about supply. So it fits annual reports, not news digests. Short documents
+are always read completely.
 
 ## When a fact is accepted
 
@@ -430,12 +445,13 @@ schain/
 ├── distributed/            PostgreSQL leases, outbox and maintenance for many workers
 ├── analysis/               resilience metrics, disruption tests and their report
 ├── weekly/                 UPDATE driver, versions, targeted search, made-up world, experiments
+├── retrieval/              choice of chunks before extraction, and its check without a model
 ├── grain/                  weekly graphs of U.S. grain exports from USDA tables and news
 └── validation/             external reference comparison and gold-set evaluation
 ```
 
 Outside the package: `config/` (see [config/README.md](../config/README.md)),
-`scripts/` (the GPU server runner, status and preflight), `notebooks/` (Colab),
+`scripts/` (the GPU server runner, status and preflight; the experiments), `notebooks/` (Colab),
 `examples/` and `demo/` (standalone graph explorers), and `tests/`. Everything under
 `data/` and `outputs/` is generated and gitignored.
 
