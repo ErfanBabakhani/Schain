@@ -133,9 +133,13 @@ Rules:
 """
 
 
-_SITE = re.compile(
-    r"\b(?:plant|factory|gigafactory|facility|site|mill|refinery|smelter|foundry|mine|shipyard|works)"
-    r"\b", re.I)
+_SITES = (r"(?:plant|factory|factories|gigafactory|facility|facilities|site|mill|refinery|"
+          r"smelter|foundry|mine|shipyard|works)s?")
+_SITE = re.compile(rf"\b{_SITES}\b", re.I)
+# Words that tie a site to its company. Selling it, or installing robots there, does not.
+_RUNS_SITE = re.compile(
+    r"\b(?:owns?|owned|owner|operat\w+|runs?|running|run|opens?|opened|acquired|bought)\b"
+    rf"|(?:['\u2019]s?|\bits|\btheir)\s+(?:[\w-]+\s+){{0,4}}{_SITES}\b", re.I)
 
 
 def _hash_key(*parts: str) -> str:
@@ -300,7 +304,7 @@ def company_meant(
     """The company a sentence means by "it" or "the plant", or None when the text is unclear.
 
     The answer counts only with words of the passage that name the company and, when the
-    sentence speaks of a plant, speak of a plant too.
+    sentence speaks of a plant, say that the company owns or runs a plant.
     """
     prompt = UNNAMED_ACTOR_PROMPT.format(context=context, sentence=sentence, role=role)
     key = _hash_key("actor", *_judge_identity(llm, UNNAMED_ACTOR_PROMPT), prompt)
@@ -331,5 +335,5 @@ def company_meant(
     explained = (
         contains_name(place, actor.casefold()) and quote.casefold() in passage
         and contains_name(quote.casefold(), company.casefold())
-        and (not _SITE.search(actor) or _SITE.search(quote)))
+        and (not _SITE.search(actor) or (_SITE.search(quote) and _RUNS_SITE.search(quote))))
     return company if explained else None

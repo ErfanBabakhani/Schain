@@ -16,7 +16,7 @@ seeds: {ev_manufacturers: []}
 
 ingest:
   input: data/corpus
-  file_patterns: ["*.txt", "*.md", "*.pdf"]
+  file_patterns: ["*.txt", "*.md", "*.pdf", "*.docx", "*.xlsx", "*.csv"]
 
 hybrid:
   # A web search sends the company's name to the search providers. Companies known only

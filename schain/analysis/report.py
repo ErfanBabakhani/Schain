@@ -143,6 +143,59 @@ def write_report(bundle: dict[str, Any], folder: Path, **options: Any) -> dict[s
     return result
 
 
+def _percent(value: Optional[float]) -> str:
+    return "-" if value is None else f"{value:.1%}"
+
+
+def render_flows(result: dict[str, Any], top: int = 10) -> str:
+    whole = result["summary"]
+    parts = [
+        "# Resilience of a supply table",
+        f"{whole['origins']} suppliers, {whole['pairs']} customer-product pairs. "
+        f"{whole['pairs_with_one_origin']} pairs have one supplier, with "
+        f"{_percent(whole['weight_share_with_one_origin'])} of the volume. The HHI over all "
+        f"suppliers is {_number(whole['hhi'])}; for a typical unit's own customer and product "
+        f"it is {_number(whole['pair_hhi_weighted'])}."]
+    for name, rows in result["failures"].items():
+        parts += [f"## If one {name} fails", _table(
+            [{**row, "lost_share": _percent(row["lost_share"]),
+              "elsewhere": _percent(row["product_elsewhere_share"]),
+              "pair_coverage": _percent(row["pair_coverage"])} for row in rows[:top]],
+            {"name": name, "lost_share": "volume lost", "elsewhere": "of it, product also made elsewhere",
+             "pairs_without_any_origin": "pairs left with nothing", "pair_coverage": "pairs still served"})]
+    return "\n\n".join([*parts, "## Limits", """\
+- The table is one layer: it does not show who supplies the suppliers.
+- "Also made elsewhere" is an upper limit. It ignores capacity, contracts, price and time.
+- Without quantities in the table, every row counts the same."""]) + "\n"
+
+
+def run_table(path: Path, folder: Path) -> int:
+    """The report of a weighted table with one layer. It stays on this machine."""
+    from ..tabular import flows as read_flows
+    from .flows import pair_concentration, removal_curve, single_losses, summary
+
+    table, groups = read_flows(path)
+    failures = {}
+    for column in ("origin", *groups):
+        name = "supplier" if column == "origin" else column.removeprefix("group:")
+        failures[name] = single_losses(table, column=column).rename(columns={column: "name"}).to_dict("records")
+    result = {"summary": summary(table), "failures": failures,
+              "pairs": pair_concentration(table).to_dict("records"),
+              "removal_curve": removal_curve(table).to_dict("records")}
+    folder.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(folder / "flows.json", json.loads(json.dumps(result, default=float)))
+    (folder / "flows.md").write_text(render_flows(result), encoding="utf-8")
+    curve = result["removal_curve"]
+    charts.lines(
+        {"volume": ([row["removed"] for row in curve], [row["remaining_share"] for row in curve]),
+         "customer-product pairs": ([row["removed"] for row in curve],
+                                    [row["pair_coverage"] for row in curve])},
+        folder / "removal", title="What is left as the largest suppliers fail",
+        x_label="suppliers that failed, largest first", y_label="share left", percent_y=True)
+    print(json.dumps({"report": str(folder / "flows.md")}, indent=2))
+    return 0
+
+
 def run(input_path: Path, folder: Path, **options: Any) -> int:
     bundle = json.loads(input_path.read_text(encoding="utf-8"))
     if not isinstance(bundle, dict) or not isinstance(bundle.get("edges"), list):

@@ -28,3 +28,19 @@ Own rules:
 - The scenarios: `active` and `ending` relations count, `contested` and `uncertain` ones only
   in the scenarios that name them, a paused relation never.
 - `ranking_stability`: 10 to 30% of the relations left out, or as many false ones added.
+
+## Grain (`schain/grain/`, `examples/grain/`)
+
+| Part | Source | Use here |
+|---|---|---|
+| Weekly exports by region, grain, country and carrier | USDA Federal Grain Inspection Service, [Grain Inspections](https://agtransport.usda.gov/Exports/Grain-Inspections/sruw-w49i/about_data) | summed per week; `INTERIOR` is cargo inspected inland and never fails as one place |
+| News | USDA Agricultural Marketing Service, [Grain Transportation Report](https://www.ams.usda.gov/services/transportation-analysis/gtr) items, dataset `yqrm-f7hp` | read by the model, checked by code |
+
+Own rules: the list of names under which the news mentions a region (`MENTIONS`); news enters
+the graph of its publication week and stays until the end date it states; a start date after
+publication makes an event "announced".
+
+## Tables (`schain/tabular.py`)
+
+No outside method. Own rules: columns are never guessed; a number like `1.234,5`, which can be
+read in two ways, is not read; `product_elsewhere_share` is an upper limit for replacement.

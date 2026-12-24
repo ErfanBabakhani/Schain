@@ -4,6 +4,7 @@
     python -m schain expand   --config config/expansion.yaml
     python -m schain validate --config config/ingest.yaml
     python -m schain export   --config config/ingest.yaml
+    python -m schain grain    --output outputs/grain
     python -m schain analyze  --input data/processed/graph.json
 
 Resume is the default. Pass --restart for an explicit fresh run.
@@ -159,11 +160,26 @@ def build_parser() -> argparse.ArgumentParser:
 
     analyze = subparsers.add_parser(
         "analyze", help="resilience metrics and disruption tests of an exported graph (no LLM)")
-    analyze.add_argument("--input", required=True, type=Path, help="existing SChain graph JSON")
+    source = analyze.add_mutually_exclusive_group(required=True)
+    source.add_argument("--input", type=Path, help="existing SChain graph JSON")
+    source.add_argument("--table", type=Path,
+                        help="Excel or CSV table with one layer; <table>.columns.yaml names its columns")
+    source.add_argument("--describe", type=Path, metavar="TABLE",
+                        help="print only the sheet and column names of a table")
     analyze.add_argument("--output", type=Path, default=Path("outputs/analysis"), help="report folder")
     analyze.add_argument("--as-of", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD")
     analyze.add_argument("--recent-days", type=int, default=365,
                          help="age limit of the scenario with recently confirmed relations")
+
+    grain = subparsers.add_parser(
+        "grain", help="weekly graphs and insights of U.S. grain exports from USDA tables")
+    grain.add_argument("--config", type=Path, default=Path("config/ingest.yaml"))
+    grain.add_argument("--table", type=Path, default=Path("examples/grain/grain_weekly.csv"))
+    grain.add_argument("--news", type=Path, default=Path("examples/grain/grain_news.json"))
+    grain.add_argument("--output", type=Path, default=Path("outputs/grain"))
+    grain.add_argument("--events", action="store_true", help="read the news with the model (llm: in the config)")
+    grain.add_argument("--download", action="append", default=[], metavar="FIRST:LAST",
+                       help="fetch these weeks from USDA instead, e.g. 2026-10-29:2026-12-17; repeat per year")
 
     evaluate = subparsers.add_parser("evaluate", help="score directed triples against a held-out gold set")
     evaluate.add_argument("--config", type=Path, default=Path("config/ingest.yaml"))
@@ -249,13 +265,29 @@ def main(argv: Optional[list[str]] = None) -> int:
         from .viewer import main as viewer_main
         return viewer_main(["--input", str(args.input), "--output", str(args.output)])
     if args.mode == "analyze":
+        if args.describe:
+            from .tabular import describe
+            print(json.dumps(describe(args.describe), indent=2, ensure_ascii=False))
+            return 0
         try:
-            from .analysis.report import run as run_analysis
+            from .analysis.report import run as run_analysis, run_table
+            if args.table:
+                return run_table(args.table, args.output)
         except ImportError as error:
             logger.error('%s. Install the analysis tools: pip install "schain[analysis]"', error)
             return 2
         return run_analysis(
             args.input, args.output, as_of=args.as_of, recent_days=args.recent_days)
+    if args.mode == "grain":
+        try:
+            from .grain.run import run as run_grain
+        except ImportError as error:
+            logger.error('%s. Install the analysis tools: pip install "schain[analysis]"', error)
+            return 2
+        periods = [tuple(str(date.fromisoformat(day)) for day in period.split(":", 1))
+                   for period in args.download]
+        return run_grain(args.table, args.output, news=args.news, periods=periods,
+                         llm=build_llm(load_config(args.config)) if args.events else None)
     config = load_config(args.config)
     if args.mode == "evaluate":
         from .validation.gold import evaluate_file

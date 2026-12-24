@@ -64,32 +64,47 @@ def summary(flows: pd.DataFrame) -> dict[str, Any]:
     }
 
 
-def loss(flows: pd.DataFrame, origins: Collection[Any]) -> dict[str, Any]:
-    """What disappears when ``origins`` fail together, without assuming any rerouting."""
+def loss(flows: pd.DataFrame, failing: Collection[Any], column: str = "origin") -> dict[str, Any]:
+    """What disappears when all flows with ``failing`` in ``column`` stop together.
+
+    Nothing is rerouted. ``product_elsewhere_share`` is the part of the lost weight whose
+    product also comes from an origin with a flow left: the most that could be replaced
+    if those origins had the capacity, which the table does not say.
+    """
     flows = _checked(flows)
-    total, failed = flows["weight"].sum(), flows["origin"].isin(set(origins))
+    total, failed = flows["weight"].sum(), flows[column].isin(set(failing))
+    left = set(flows.loc[~failed, "product"])
+    lost = flows[failed]
     before = set(flows[PAIR].itertuples(index=False, name=None))
     after = set(flows.loc[~failed, PAIR].itertuples(index=False, name=None))
     return {
-        "origins": sorted(set(origins), key=str),
-        "lost_share": float(flows.loc[failed, "weight"].sum() / total) if total else 0.0,
+        "failing": sorted(set(failing), key=str),
+        "lost_share": float(lost["weight"].sum() / total) if total else 0.0,
+        "product_elsewhere_share": (
+            float(lost.loc[lost["product"].isin(left), "weight"].sum() / lost["weight"].sum())
+            if len(lost) else None),
         "pairs": len(before), "pairs_without_any_origin": len(before - after),
         "pair_coverage": len(after) / len(before) if before else None,
         "uncovered": sorted(before - after),
     }
 
 
-def single_losses(flows: pd.DataFrame, keep: Collection[Any] = ()) -> pd.DataFrame:
-    """The loss for each origin alone. ``keep`` names origins that are not one place."""
+def single_losses(
+    flows: pd.DataFrame, keep: Collection[Any] = (), column: str = "origin",
+) -> pd.DataFrame:
+    """The loss for each origin, or each port or route in ``column``, alone.
+
+    ``keep`` names origins that are not one place and so cannot fail as one.
+    """
     flows = _checked(flows)
-    rows = [{"origin": origin, **{key: value for key, value in loss(flows, [origin]).items()
-                                  if key != "origins"}}
-            for origin in sorted(set(flows["origin"]) - set(keep))]
+    rows = [{column: name, **{key: value for key, value in loss(flows, [name], column).items()
+                              if key != "failing"}}
+            for name in sorted(set(flows[column]) - {*keep, ""})]
     if not rows:
-        return pd.DataFrame(columns=["origin", "lost_share", "pairs", "pairs_without_any_origin",
-                                     "pair_coverage", "uncovered"])
+        return pd.DataFrame(columns=[column, "lost_share", "product_elsewhere_share", "pairs",
+                                     "pairs_without_any_origin", "pair_coverage", "uncovered"])
     return pd.DataFrame(rows).sort_values(
-        ["lost_share", "origin"], ascending=[False, True], ignore_index=True)
+        ["lost_share", column], ascending=[False, True], ignore_index=True)
 
 
 def removal_curve(

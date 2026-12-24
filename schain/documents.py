@@ -19,10 +19,12 @@ import json
 import logging
 import re
 import unicodedata
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from xml.etree import ElementTree
 
 import pandas as pd
 
@@ -92,8 +94,41 @@ def content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _word_text(path: Path) -> str:
+    """Paragraphs and table rows of a Word file in reading order, without deleted text."""
+    word = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    try:
+        with zipfile.ZipFile(path) as archive:
+            body = ElementTree.fromstring(archive.read("word/document.xml")).find(f"{word}body")
+    except (zipfile.BadZipFile, KeyError, ElementTree.ParseError) as error:
+        raise ValueError(f"{path.name} is not a readable Word file") from error
+
+    def text(element) -> str:
+        parts = []
+        for node in element.iter():
+            if node.tag == f"{word}t":
+                parts.append(node.text or "")
+            elif node.tag in (f"{word}tab", f"{word}br"):
+                parts.append(" ")
+        return " ".join("".join(parts).split())
+
+    def lines(parent) -> Iterator[str]:
+        for block in parent:
+            if block.tag == f"{word}p":
+                yield text(block)
+            elif block.tag == f"{word}tbl":
+                for row in block.iter(f"{word}tr"):
+                    yield " | ".join(
+                        " ".join(filter(None, map(text, cell.iter(f"{word}p"))))
+                        for cell in row.findall(f"{word}tc"))
+            elif block.tag == f"{word}sdt":     # a content control around other blocks
+                yield from lines(block.find(f"{word}sdtContent") or ())
+
+    return "\n\n".join(line for line in lines(body if body is not None else ()) if line)
+
+
 def read_document_text(path: Path) -> str:
-    """Read a .txt/.md file directly, or a PDF through the neo4j-graphrag PdfLoader."""
+    """Read a text or Word file directly, or a PDF through the neo4j-graphrag PdfLoader."""
     suffix = path.suffix.lower()
     if suffix in TEXT_SUFFIXES:
         return path.read_text(encoding="utf-8", errors="replace")
@@ -102,9 +137,11 @@ def read_document_text(path: Path) -> str:
 
         loaded = asyncio.run(PdfLoader().run(filepath=path))
         return loaded.text
+    if suffix == ".docx":
+        return _word_text(path)
     raise ValueError(
         f"unsupported input type {suffix!r}; expected one of "
-        f"{sorted(TEXT_SUFFIXES)} or .pdf"
+        f"{sorted(TEXT_SUFFIXES)}, .docx or .pdf"
     )
 
 

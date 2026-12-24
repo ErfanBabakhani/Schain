@@ -1,0 +1,132 @@
+"""Weekly grain graphs: the USDA tables, the checks on news events, and the report."""
+import json
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+
+from schain.grain import events, insights, tables
+from tests.conftest import REPO_ROOT
+
+EXAMPLES = REPO_ROOT / "examples/grain"
+PLACES = {"MISSISSIPPI R.", "COLUMBIA R.", "PANAMA", "CHINA", "CORN", "SOYBEANS"}
+ITEM = {
+    "title": "Coast Guard Restricts Traffic", "news_date": "2026-11-18T00:00:00.000",
+    "gtr_publish_date": "2026-11-19T00:00:00.000",
+    "description": "On November 18, the Coast Guard restricted vessel traffic near New Orleans until "
+                   "January 11. About 30 vessels wait. Ships still use the Panama Canal."}
+SENTENCE = ("On November 18, the Coast Guard restricted vessel traffic near New Orleans until "
+            "January 11.")
+
+
+@pytest.fixture(scope="module")
+def flows():
+    return tables.load(EXAMPLES / "grain_weekly.csv")
+
+
+def answer(**changes):
+    return {"events": [{
+        "event_type": "disruption", "affected": ["MISSISSIPPI R."], "other_affected": ["Coast Guard", "Baton Rouge"],
+        "direction": "hurts", "timing": "in_effect", "start_date": "November 18",
+        "end_date": "January 11", "numbers": ["30 vessels"], "evidence": SENTENCE, **changes}]}
+
+
+def test_the_published_totals_and_concentration(flows):
+    season = insights.report(flows)["seasons"]
+    assert {year: round(row["weight"] / 1e6, 2) for year, row in season.items()} == {
+        "2024": 27.52, "2025": 25.25, "2026": 23.33}
+    assert season["2026"]["hhi"] == pytest.approx(0.297, abs=5e-4)
+    assert season["2026"]["hhi_without_interior"] == pytest.approx(0.393, abs=5e-4)
+    assert season["2026"]["pair_hhi_weighted"] == pytest.approx(0.589, abs=5e-4)
+
+
+def test_the_drop_in_the_northwest_is_found(flows):
+    result = insights.report(flows)
+    week = {row["week"]: row for row in result["weekly"]["2026"]}["2026-11-26"]
+    assert week["hhi"] == pytest.approx(0.448, abs=5e-4)
+    drop = result["changes_by_region"][0]
+    assert (drop["week"], drop["origin"]) == ("2026-11-26", "COLUMBIA R.") and drop["change"] < -0.6
+    assert "INTERIOR" not in [row["origin"] for row in result["region_failure"]]
+
+
+def test_a_week_graph_holds_that_week_only(flows):
+    graph = tables.week_graph(flows, "2026-11-26")
+    tons = sum(edge["tons"] for edge in graph["edges"])
+    assert tons == pytest.approx(flows.loc[flows.week == "2026-11-26", "weight"].sum())
+    ids = {node["id"] for node in graph["nodes"]}
+    assert all(edge["source"] in ids and edge["target"] in ids for edge in graph["edges"])
+    assert all(sum(edge["carriers"].values()) == pytest.approx(edge["tons"]) for edge in graph["edges"])
+
+
+@pytest.mark.parametrize("change", [{"weight": "-5"}, {"weight": "x"}, {"destination": " "}, {"week": "soon"}])
+def test_a_bad_row_is_an_error(change):
+    row = {"week": "2026-10-29", "origin": "A", "product": "CORN", "destination": "B",
+           "carrier": "SHIP", "weight": "5"}
+    assert len(tables.checked(pd.DataFrame([row, row]))) == 1
+    with pytest.raises(ValueError):
+        tables.checked(pd.DataFrame([row, {**row, **change}]))
+
+
+def test_an_event_keeps_only_what_the_text_supports():
+    (event,), rejected = events.check(
+        answer(affected=["MISSISSIPPI R.", "COLUMBIA R.", "PANAMA", "ATLANTIS"]), ITEM, PLACES)
+    assert not rejected and event["affected"] == ["MISSISSIPPI R."]
+    # The Panama Canal is not the country; Portland is never mentioned.
+    assert event["links_dropped"] == ["ATLANTIS", "COLUMBIA R.", "PANAMA"]
+    assert event["other_affected"] == ["Coast Guard"]
+    assert event["numbers"] == []       # it stands in another sentence
+    assert (event["start"], event["end"], event["timing"]) == ("2026-11-18", "2027-01-11", "in_effect")
+
+
+@pytest.mark.parametrize("change, reason", [
+    ({"evidence": "The river is closed to all traffic."}, "evidence_not_in_text"),
+    ({"evidence": ""}, "evidence_not_in_text"), ({"event_type": "war"}, "unknown_event_type")])
+def test_an_event_without_support_is_rejected(change, reason):
+    accepted, rejected = events.check(answer(**change), ITEM, PLACES)
+    assert not accepted and rejected[0]["reason"] == reason
+    assert events.check({"events": "none"}, ITEM, PLACES) == events.check([], ITEM, PLACES) == ([], [])
+
+
+def test_a_start_after_publication_is_only_announced():
+    item = {**ITEM, "description": ITEM["description"].replace("November 18", "December 1")}
+    changed = answer(start_date="December 1", evidence=SENTENCE.replace("November 18", "December 1"))
+    assert events.check(changed, item, PLACES)[0][0]["timing"] == "announced"
+    assert events.check(answer(start_date="May 2030"), ITEM, PLACES)[0][0]["start"] is None
+
+
+def test_a_graph_never_knows_later_news():
+    news = [{"title": day, "published": day, "end": end} for day, end in (
+        ("2026-11-05", None), ("2026-11-05", "2026-12-01"), ("2026-11-19", None), ("2026-11-26", None))]
+    known = events.events_of_week(news, "2026-11-19", "2026-11-12")
+    assert [(event["published"], event["end"]) for event in known] == [
+        ("2026-11-05", "2026-12-01"), ("2026-11-19", None)]
+
+
+class Reader:
+    model_name = "test"
+
+    def __init__(self, reply):
+        self.reply, self.asked = reply, 0
+
+    def invoke(self, prompt):
+        self.asked += 1
+        assert "{" + "places}" not in prompt and '{"events": []}' in prompt
+        return SimpleNamespace(content=self.reply)
+
+
+def test_the_whole_run_links_news_to_the_graphs(flows, tmp_path):
+    good = Reader(json.dumps(answer()))
+    found = events.read_news(good, [ITEM], PLACES, tmp_path / "answers")
+    assert events.read_news(good, [ITEM], PLACES, tmp_path / "answers") == found and good.asked == 1
+    broken = events.read_news(Reader('{"answer": 1}'), [ITEM], PLACES, tmp_path / "other")
+    assert broken["failed"] and not list((tmp_path / "other").glob("*"))
+    result = insights.write(flows, tmp_path / "out", found)
+    graph = json.loads((tmp_path / "out/graphs/2026-11-19.json").read_text(encoding="utf-8"))
+    link = next(edge for edge in graph["edges"] if edge["relation"] == "affects")
+    assert link["target"] == "ExportRegion:MISSISSIPPI R." and link["evidence"] == SENTENCE
+    earlier = json.loads((tmp_path / "out/graphs/2026-11-12.json").read_text(encoding="utf-8"))
+    assert all(edge["relation"] != "affects" for edge in earlier["edges"])
+    row = next(row for row in result["changes_by_region"]
+               if row["origin"] == "MISSISSIPPI R." and row["week"] == "2026-11-12")
+    assert row["news"] == [] and row["news_a_week_later"] == [ITEM["title"]]
+    assert "Coast Guard Restricts Traffic" in (tmp_path / "out/insights.md").read_text(encoding="utf-8")

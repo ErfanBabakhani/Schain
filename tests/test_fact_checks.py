@@ -104,7 +104,8 @@ def test_texts_that_differ_only_at_the_end_are_judged_separately(tmp_path):
     assert len(llm.prompts) == 2
 
 
-PASSAGE = "XYZ sells software. ABC owns the Leipzig plant. This plant also supplied Ford."
+PASSAGE = ("XYZ sells software. DEF sold the Halle plant in 2021. GHI installed robots at the Leipzig "
+           "plant. JKL's seat plant is new. ABC owns the Leipzig plant. This plant also supplied Ford.")
 
 
 @pytest.mark.parametrize("actor, company, quote, expected", [
@@ -115,6 +116,10 @@ PASSAGE = "XYZ sells software. ABC owns the Leipzig plant. This plant also suppl
     ("This plant", "XYZ", "ABC owns the Leipzig plant.", None),
     ("This plant", "XYZ", "XYZ sells software.", None),
     ("The mill", "ABC", "ABC owns the Leipzig plant.", None),
+    # Being named next to a plant is not running it.
+    ("This plant", "DEF", "DEF sold the Halle plant in 2021.", None),
+    ("This plant", "GHI", "GHI installed robots at the Leipzig plant.", None),
+    ("This plant", "JKL", "JKL's seat plant", "JKL"),
 ])
 def test_who_is_meant_needs_words_that_explain_it(tmp_path, actor, company, quote, expected):
     reply = {"actor": actor, "company": company, "quote": quote}

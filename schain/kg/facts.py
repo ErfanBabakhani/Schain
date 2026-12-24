@@ -49,6 +49,8 @@ FACT_COLUMNS = [
     "event_phrase", "event_date", "event_start", "event_end", "published_at",
     # The date each model read, before the check against the sentence.
     "extracted_date", "judged_date",
+    # What is supplied, and for facts from a table how much in how many rows.
+    "supplied_item", "quantity", "quantity_unit", "table_rows",
 ]
 
 

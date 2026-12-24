@@ -79,6 +79,8 @@ Commands that need no model:
 python -m schain export                       # rebuild the graph JSON from stored facts
 python -m schain view --input outputs/supply_chain_graph.v1.json --output outputs/graph.html
 python -m schain analyze --input outputs/supply_chain_graph.v1.json   # resilience report, needs schain[analysis]
+python -m schain analyze --table orders.xlsx   # concentration and disruption of a supply table
+python -m schain grain                        # weekly graphs of U.S. grain exports
 python -m schain validate                     # overlap with an external supplier dataset
 python -m schain evaluate --gold gold.json    # precision/recall against a labelled set
 ```

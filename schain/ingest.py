@@ -8,7 +8,8 @@ from typing import Any, Optional
 
 from . import state
 from .documents import iter_input_files, load_document
-from .pipeline import process_document, update_publication_date
+from .pipeline import process_document, process_table, update_publication_date
+from .tabular import is_table, read_table, table_document
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ def _new_summary(target: Path, file_count: int) -> dict[str, Any]:
         "candidate_facts": 0,
         "accepted_facts": 0,
         "rejected_facts": 0,
+        "tables": {},
     }
 
 
@@ -70,6 +72,14 @@ def _load_input(
             filename=path.name,
         )
     try:
+        if is_table(path):
+            rows, mapping, problems = read_table(path)
+            if rows.empty:
+                raise ValueError("no row names both a supplier and a customer")
+            document = table_document(path, rows, default_date)
+            document["_table"] = (rows, mapping)
+            summary["tables"][path.name] = problems
+            return document
         return load_document(path, default_date=default_date)
     except (ValueError, OSError) as error:
         logger.error("could not read %s: %s", path, error)
@@ -100,6 +110,9 @@ def _run_document(
 ) -> Optional[dict[str, Any]]:
     try:
         update_publication_date(document, config, connection)
+        table = document.pop("_table", None)
+        if table is not None:
+            return process_table(document, *table, config, connection, ontology, driver)
         return process_document(
             document, config, connection, llm, ontology, driver, judge_llm=judge_llm,
         )
@@ -170,7 +183,7 @@ def run_ingest(
     """Ingest every matching input document and return aggregate run metrics."""
     ingest_config = config.get("ingest", {})
     target = Path(input_path or ingest_config.get("input", "data/corpus"))
-    patterns = ingest_config.get("file_patterns", ["*.txt", "*.md", "*.pdf"])
+    patterns = ingest_config.get("file_patterns", ["*.txt", "*.md", "*.pdf", "*.docx", "*.xlsx", "*.csv"])
     files = iter_input_files(target, patterns)
 
     if not files:

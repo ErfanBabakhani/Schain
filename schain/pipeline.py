@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 import neo4j
-from neo4j_graphrag.components.types import Neo4jGraph
+from neo4j_graphrag.components.types import Neo4jGraph, Neo4jNode
 
 import pandas as pd
 
@@ -50,6 +50,7 @@ from .kg.writer import (
     merge_relationships,
 )
 from .llm.provider import MeasuredLLM
+from .tabular import table_facts
 
 logger = logging.getLogger(__name__)
 
@@ -366,6 +367,40 @@ def commit_facts_with_retry(
         )
         return nodes, relationships
     raise RuntimeError("Neo4j save retry loop exhausted")
+
+
+def process_table(
+    document: dict[str, Any], rows: pd.DataFrame, mapping: dict[str, Any],
+    config: dict[str, Any], connection, ontology: dict[str, Any],
+    driver: Optional[neo4j.Driver] = None,
+) -> dict[str, Any]:
+    """Store the relations of one table; no model runs.
+
+    Afterwards the table is a resolved document like any other, so ``process_document``
+    handles skipping, saving to Neo4j and the metrics.
+    """
+    doc_id, is_new = state.register_document(connection, document, None, None)
+    status = state.document_status(connection, doc_id) or state.PENDING
+    counts = {}
+    if doc_id == document["doc_id"] and status not in (state.RESOLVED, state.COMMITTED):
+        document = _persist_document(dict(document), config, is_new=is_new, status=status)
+        names = sorted({*rows["supplier"], *rows["customer"]})
+        resolution, new_entries = resolve_entities(
+            Neo4jGraph(nodes=[Neo4jNode(id=name, label="Company", properties={"name": name})
+                              for name in names]),
+            cache=state.load_resolution_cache(connection), aliases=ontology.get("aliases"))
+        if new_entries:
+            state.save_resolution(connection, new_entries)
+        _write_resolution_parquet(config, doc_id, resolution)
+        accepted, rejected = table_facts(rows, document, resolution, mapping.get("unit"))
+        persist_rejected(config, rejected)
+        if not accepted.empty:
+            upsert_facts_parquet(accepted, storage_path(config, "extracted_facts"))
+        refresh_edge_support(config)
+        state.set_document_status(connection, doc_id, state.RESOLVED)
+        counts = {"skipped": None, "facts": len(accepted), "accepted_facts": len(accepted),
+                  "rejected_facts": len(rejected), "candidate_facts": len(accepted) + len(rejected)}
+    return {**process_document(document, config, connection, None, ontology, driver), **counts}
 
 
 def process_document(

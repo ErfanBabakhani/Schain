@@ -290,6 +290,31 @@ own. `schain/analysis/flows.py` does the same for weighted tables with one layer
 paths and betweenness say nothing. [SOURCES.md](SOURCES.md) lists where each measure comes
 from and which rules are our own.
 
+## Tables and Word files
+
+`ingest` and `hybrid` also read `.docx`, `.xlsx` and `.csv`. Word text keeps its order, with
+table rows as lines. For Excel and CSV no model runs. A file next to the table,
+`orders.xlsx.columns.yaml`, says which column is the supplier, the customer and so on; the
+format is described in `schain/tabular.py`. Without it the table is refused, because a
+guessed column could turn customers into suppliers. `python -m schain analyze --describe
+orders.xlsx` prints the column names and no data.
+
+Each supplier, customer and product gives one fact. Its evidence is the latest row, with
+file name and row number, its quantity is the sum, and the date of that row counts as the
+last confirmation. Rows that cannot be read are listed by number in the run summary.
+`python -m schain analyze --table orders.xlsx` reports concentration and what is lost when a
+supplier, or a port or route named under `groups`, fails.
+
+## Weekly grain graphs
+
+`python -m schain grain` builds one graph per week of U.S. grain exports from USDA's
+inspections table: export region to country, one edge per grain, with tonnes and carriers.
+`examples/grain/` holds eight weeks of 2024, 2025 and 2026; `--download FIRST:LAST` fetches
+others. With `--events` the model reads USDA's weekly news. An event is kept only with a
+sentence that stands in the text, a link to a region, grain or country only if the item
+mentions it, and it enters the graph of the week in which it was published. `insights.md`
+puts news and changes side by side and claims no cause.
+
 ## Inspecting the graph in Neo4j
 
 Use Neo4j Browser at http://localhost:7474.
@@ -341,12 +366,13 @@ MATCH ()-[r:suppliesTo]->() RETURN r.evidence, r.source_doc_ids LIMIT 25;
 
 ```text
 schain/
-├── __main__.py             CLI: ingest | expand | hybrid | export | view | analyze | validate | evaluate
+├── __main__.py             CLI: ingest | expand | hybrid | export | view | analyze | grain | validate | evaluate
 ├── config.py               config loading, include merge, search-limit precedence
 ├── pipeline.py             the per-document path shared by both modes
 ├── ingest.py               INGEST driver
 ├── hybrid.py               HYBRID driver: INGEST, then EXPAND, then the comparison report
 ├── documents.py            loading, normalization, hashing, raw/normalized layers
+├── tabular.py              Excel and CSV tables as facts, without a model
 ├── names.py                deterministic name normalization and canonical ids
 ├── ontology.py             static ontology -> GraphSchema, and Prompt 1
 ├── state.py                SQLite checkpoint/resume state
@@ -365,6 +391,7 @@ schain/
 ├── expansion/              frontier, tier queries, escalation, budgets, the EXPAND loop
 ├── distributed/            PostgreSQL leases, outbox and maintenance for many workers
 ├── analysis/               resilience metrics, disruption tests and their report
+├── grain/                  weekly graphs of U.S. grain exports from USDA tables and news
 └── validation/             external reference comparison and gold-set evaluation
 ```
 

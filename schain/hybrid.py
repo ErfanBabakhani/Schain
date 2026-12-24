@@ -51,7 +51,7 @@ def validate_hybrid(config: dict[str, Any], input_path: Optional[Path] = None) -
             "Its name is sent to the configured search providers."
         )
     target = hybrid_input(config, input_path)
-    patterns = (config.get("ingest") or {}).get("file_patterns", ["*.txt", "*.md", "*.pdf"])
+    patterns = (config.get("ingest") or {}).get("file_patterns", ["*.txt", "*.md", "*.pdf", "*.docx", "*.xlsx", "*.csv"])
     if not iter_input_files(target, patterns):
         raise ValueError(f"no input documents matched {patterns} under {target}")
 

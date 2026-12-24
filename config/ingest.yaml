@@ -11,6 +11,6 @@ ingest:
   # Default input when --input is not given: a file or a directory.
   input: data/corpus
   # Extensions picked up when the input is a directory (searched recursively).
-  file_patterns: ["*.txt", "*.md", "*.pdf"]
+  file_patterns: ["*.txt", "*.md", "*.pdf", "*.docx", "*.xlsx", "*.csv"]
   chunk_size: 2000
   chunk_overlap: 200
