@@ -42,6 +42,8 @@ Return JSON only:
 Rules:
 - Use ONLY the supplied evidence/context. Do not use outside knowledge.
 - suppliesTo means supplier → customer receiving supply inputs.
+- A supply relation that has ended or has not started yet still counts.
+  Judge who supplied whom, not whether it is still active.
 - Distributor/reseller/aftermarket of a brand's parts is NOT suppliesTo the brand
   unless the brand is clearly the receiving customer.
 - Partnership / collaboration / strategic pact without clear supplier roles =
@@ -72,6 +74,8 @@ Answer JSON only:
 Rules:
 - Use only the evidence. Do not invent facts from model memory.
 - YES only if THIS subject --relation--> object is directly supported.
+- A supply relation that has ended or has not started yet still counts.
+  Judge who supplied whom, not whether it is still active.
 - Distributor/reseller/aftermarket sales of a brand's parts to shops/consumers
   is NOT suppliesTo the brand unless the brand is clearly the receiving customer.
 - Planned acquisition is NOT owns. Co-design/offer without manufacturing is NOT produces.

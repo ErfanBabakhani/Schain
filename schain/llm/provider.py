@@ -84,8 +84,10 @@ class MeasuredLLM:
             "system_instruction": (
                 args[2] if len(args) > 2 else kwargs.get("system_instruction")
             ),
+            # A response_format may be a class; its name is what the trace can hold.
             "keyword_arguments": {
-                key: value for key, value in kwargs.items()
+                key: value.__name__ if isinstance(value, type) else value
+                for key, value in kwargs.items()
                 if key not in {"input", "message_history", "system_instruction"}
             },
         }

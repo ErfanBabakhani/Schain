@@ -76,7 +76,8 @@ def test_full_cli_audit_is_companion_to_unchanged_graph(
     extraction_call = next(
         call for call in audit["llm_calls"] if call["pipeline_stage"] == "extraction"
     )
-    assert extraction_call["rendered_prompt"] in llm.prompts
+    assert extraction_call["rendered_messages"][-1]["content"] in llm.prompts
+    assert extraction_call["request_constraints"]["response_format"] == "Neo4jGraph"
     assert extraction_call["assistant_message_content"] == llm.extraction
     assert extraction_call["provider_raw_response"] is None
     assert extraction_call["provider_raw_response_unavailable_reason"]

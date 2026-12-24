@@ -31,7 +31,7 @@ from .relation_evidence import (
     load_relation_evidence,
     render_relation_policy,
 )
-from .temporal import CLOSED, parse_event_date, settle_status, text_of
+from .temporal import CLOSED, UNCERTAIN, clean_status, parse_event_date, settle_status, text_of
 
 logger = logging.getLogger(__name__)
 
@@ -93,8 +93,10 @@ Return JSON only:
 
 EVIDENCE_BATCH_PROMPT = """\
 You validate whether the quoted evidence entails EACH proposed supply-chain relation.
-Use ONLY that candidate's evidence string (and treat subject/object names as the
-exact endpoints). No outside knowledge. Do not approve because the broader document
+The relation itself must be stated in that candidate's "evidence" (treat subject/object
+names as the exact endpoints). No outside knowledge.
+Use "context" only to resolve pronouns, company names and dates.
+Use "published" only to interpret relative dates such as "next month". Do not approve because the broader document
 is about a related topic or because another company in the same article fits better.
 
 For each candidate, decide:
@@ -102,6 +104,34 @@ For each candidate, decide:
   subject --relation--> object tuple
 - "contradicts" if the evidence contradicts that exact tuple
 - "unclear" if the evidence is insufficient for that exact tuple
+
+SUPPLY OVER TIME (suppliesTo only):
+- Judge whether the supply relation is stated for ANY time: past, present or agreed
+  future. A sentence saying supply has ended, will end or has not started yet still
+  "supports" the tuple. Time goes in "status", not in "decision".
+- "contradicts" is for a wrong direction, wrong companies, or a text saying the supply
+  relation never existed.
+- Talks, bids, or a deal that collapsed before signing do not support it.
+- For every supported suppliesTo, also return:
+  "status": what the evidence says, exactly one of
+    active         supply is happening now
+    started        the text says deliveries have begun
+    planned_start  agreed, announced or selected, not yet delivering
+    renewed        an existing supply contract was extended
+    planned_end    supply will stop at a future time
+    ended          supply stopped, was cancelled, or was replaced
+    past_only      described only as past, no ending event stated
+  "scope": "relation" if the statement covers the whole supply relation, "part" if it
+    covers only one product, contract or site, "unknown" if the text does not say.
+  "event_date": the date given for that status, as written; "" if none.
+- A new supplier, a dispute, a threat or a bankruptcy alone is not "ended".
+- Take "status" and "event_date" from "evidence" alone, even if "context" reports a
+  later or different event.
+- If the evidence reports two events for the pair, return the one named in "event_hint".
+- A sentence saying A no longer supplies B "supports" A suppliesTo B with status
+  "ended". It never "contradicts" it.
+- A temporary stop (strike, fire, suspension) is still "active".
+- Prototype or evaluation samples and possible future orders are "unclear".
 
 Exact tuple entailment:
 - A quote about Foryou Multimedia supplying Great Wall Motor does NOT support
@@ -131,7 +161,8 @@ Candidates:
 {candidates}
 
 Return JSON only:
-{{"results": [{{"candidate_fact_id": "...", "decision": "supports|contradicts|unclear"}}]}}
+{{"results": [{{"candidate_fact_id": "...", "decision": "supports|contradicts|unclear",
+  "status": "...", "scope": "relation|part|unknown", "event_date": "..."}}]}}
 """
 
 
@@ -336,6 +367,9 @@ def _request_evidence_decisions(
     """Request one batch and classify every response defect without losing good rows."""
     if not rows:
         return {}, set(), {}
+    for row in rows:
+        row.update(judged_status=None, judged_scope=None, _judged_date=None)
+    row_by_id = {str(row["candidate_fact_id"]): row for row in rows}
     lines = []
     for row in rows:
         lines.append(
@@ -346,6 +380,9 @@ def _request_evidence_decisions(
                     "relation": row.get("relation"),
                     "object": f"{row.get('object_name')} ({row.get('object_type')})",
                     "evidence": row.get("evidence") or "",
+                    "event_hint": text_of(row.get("event_phrase")),
+                    "context": row.get("_context") or "",
+                    "published": text_of(row.get("published_at")),
                 },
                 ensure_ascii=False,
             )
@@ -409,6 +446,13 @@ def _request_evidence_decisions(
                 invalid_ids.add(cid)
                 continue
             decisions[cid] = decision
+            if row_by_id[cid].get("relation") == "suppliesTo":
+                scope = text_of(item.get("scope")).casefold()
+                row_by_id[cid].update(
+                    judged_status=clean_status(item.get("status")),
+                    judged_scope=scope if scope in ("relation", "part") else "unknown",
+                    _judged_date=text_of(item.get("event_date")) or None,
+                )
 
     unresolved = expected - decisions.keys()
     unresolved.update(invalid_ids)
@@ -440,6 +484,7 @@ def _batch_evidence_validate(llm, rows: list[dict[str, Any]]) -> dict[str, str]:
 
     Valid decisions from an incomplete response are retained. Missing, duplicate,
     unknown, malformed, or invalid entries can never become an implicit approval.
+    What the judge says about time is written onto the rows (judged_status, judged_scope).
     """
     if not rows:
         return {}
@@ -448,10 +493,11 @@ def _batch_evidence_validate(llm, rows: list[dict[str, Any]]) -> dict[str, str]:
     max_attempts = max(1, int(options.get("max_attempts", 2)))
     retry_batch_size = max(1, int(options.get("retry_batch_size", 1)))
 
-    decisions, unresolved, _ = _request_evidence_decisions(
-        llm, rows, attempt=1, audit=audit,
-    )
+    # Overlapping chunks can propose the same candidate twice; ask about it once.
     by_id = {str(row["candidate_fact_id"]): row for row in rows}
+    decisions, unresolved, _ = _request_evidence_decisions(
+        llm, list(by_id.values()), attempt=1, audit=audit,
+    )
     attempt = 1
     while unresolved and attempt < max_attempts:
         attempt += 1
@@ -487,6 +533,9 @@ def _batch_evidence_validate(llm, rows: list[dict[str, Any]]) -> dict[str, str]:
                 final_policy="reject_fail_closed",
                 reason="semantic_validation_incomplete",
             )
+    for row in rows:
+        judged = by_id[str(row["candidate_fact_id"])]
+        row.update({key: judged.get(key) for key in ("judged_status", "judged_scope", "_judged_date")})
     return decisions
 
 
@@ -571,8 +620,13 @@ def _settle_time(row: dict[str, Any], source_text: Optional[str]) -> None:
             part in known for part in (years or [text.casefold()])
         )):
             continue
-        row["event_date"] = text
-        period = parse_event_date(text, published_day)
+        found = parse_event_date(text, published_day)
+        # The day of the news is not the day of the event unless the sentence says so.
+        if found and found == published and (
+            text.casefold() not in normalize_evidence_text(row.get("evidence")).casefold()
+        ):
+            continue
+        row["event_date"], period = text, found
         break
     row["event_start"] = period[0].isoformat() if period else None
     row["event_end"] = period[1].isoformat() if period else None
@@ -1178,6 +1232,14 @@ def validate_facts_frame(
                             decision="pass", reason="evidence_entailed")
                 row["evidence_validated"] = True
                 row["validation_status"] = row.get("validation_status") or "accepted"
+                accepted_rows.append(row)
+            elif decision == "contradicts" and row.get("judged_status") in CLOSED:
+                # Read as a denial, but the reported status is an ending: keep the fact as
+                # uncertain instead of losing the news that supply may have stopped.
+                trace_check(row, "semantic_entailment", executed=True,
+                            decision="indeterminate", reason="ending_read_as_contradiction")
+                row["supply_status"] = UNCERTAIN
+                row["validation_status"] = "unchecked"
                 accepted_rows.append(row)
             elif decision == "unclear":
                 # Optional second question to the judge; when it is off, an unclear fact is

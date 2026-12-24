@@ -103,6 +103,9 @@ Prevent duplicate documents, entities, and graph writes using:
 - risk analysis,
 - optimization.
 
+Relationship change and termination detection was added after V1; see "Supply relations over
+time" in [PIPELINE.md](PIPELINE.md).
+
 
 ## 11. Final output and visualization
 

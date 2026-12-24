@@ -90,8 +90,15 @@ DISAMBIGUATION_RESPONSE = json.dumps(
 )
 
 
+def prompt_text(input) -> str:
+    """The prompt of a call; structured output sends a list of messages, not a string."""
+    return input if isinstance(input, str) else input[-1]["content"]
+
+
 class StubLLM(LLMInterface):
     """Answers Prompt 1 and Prompt 2 with fixed JSON and records the prompts it saw."""
+
+    supports_structured_output = True
 
     def __init__(self, extraction: str = EXTRACTION_RESPONSE,
                  disambiguation: str = DISAMBIGUATION_RESPONSE) -> None:
@@ -142,14 +149,14 @@ class StubLLM(LLMInterface):
     def invoke(self, input, message_history=None, system_instruction=None):
         return LLMResponse(content=self._answer(input))
 
-    async def ainvoke(self, input, message_history=None, system_instruction=None):
-        return LLMResponse(content=self._answer(input))
+    async def ainvoke(self, input, message_history=None, system_instruction=None, **kwargs):
+        return LLMResponse(content=self._answer(prompt_text(input)))
 
 
 class FailingLLM(StubLLM):
     """Fails Prompt 1, to exercise the FAILED path."""
 
-    async def ainvoke(self, input, message_history=None, system_instruction=None):
+    async def ainvoke(self, input, message_history=None, system_instruction=None, **kwargs):
         raise RuntimeError("model unavailable")
 
 

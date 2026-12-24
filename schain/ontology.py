@@ -48,7 +48,16 @@ def build_graph_schema(ontology: dict[str, Any]) -> GraphSchema:
         for label in ontology["entity_types"]
     ]
     relationship_types = [
-        RelationshipType(label=label, properties=[PropertyType(name="evidence", type="STRING")])
+        RelationshipType(
+            label=label,
+            properties=[
+                PropertyType(name=name, type="STRING")
+                for name in (
+                    ("status", "event_date", "event_phrase", "evidence")
+                    if label == "suppliesTo" else ("evidence",)
+                )
+            ],
+        )
         for label in ontology["relation_types"]
     ]
     patterns = tuple(tuple(pattern) for pattern in ontology.get("patterns", []) or [])
@@ -95,7 +104,7 @@ def render_schema(schema: dict) -> str:
 
 # Worked examples for Prompt 1 — positive cases and near-miss non-relations.
 EXTRACTION_EXAMPLES = """\
-Input text: "CATL supplies battery cells to BMW. The plant is located in Germany."
+Input text: "CATL supplies battery cells to BMW. CATL operates a plant in Germany."
 Output:
 {"nodes": [
   {"id": "0", "label": "Company", "properties": {"name": "CATL"}},
@@ -104,9 +113,9 @@ Output:
 ],
 "relationships": [
   {"type": "suppliesTo", "start_node_id": "0", "end_node_id": "1",
-   "properties": {"evidence": "CATL supplies battery cells to BMW."}},
+   "properties": {"status": "active", "event_date": "", "event_phrase": "supplies", "evidence": "CATL supplies battery cells to BMW."}},
   {"type": "locatedIn", "start_node_id": "0", "end_node_id": "2",
-   "properties": {"evidence": "The plant is located in Germany."}}
+   "properties": {"evidence": "CATL operates a plant in Germany."}}
 ]}
 
 Input text: "Northstar Cells manufactures battery modules. Arbor Mobility builds the A4 electric vehicle. Northstar supplies modules to Arbor, but it does not manufacture the A4. Arbor could manufacture cells someday."
@@ -123,7 +132,7 @@ Output:
   {"type": "produces", "start_node_id": "2", "end_node_id": "3",
    "properties": {"evidence": "Arbor Mobility builds the A4 electric vehicle."}},
   {"type": "suppliesTo", "start_node_id": "0", "end_node_id": "2",
-   "properties": {"evidence": "Northstar supplies modules to Arbor, but it does not manufacture the A4."}}
+   "properties": {"status": "active", "event_date": "", "event_phrase": "supplies", "evidence": "Northstar supplies modules to Arbor, but it does not manufacture the A4."}}
 ]}
 
 Input text: "AutoParts Plus is a distributor of BMW replacement parts for independent repair shops."
@@ -157,7 +166,7 @@ Extract a supply-chain knowledge graph. Return JSON only:
 {{"nodes": [{{"id": "0", "label": "Company", "properties": {{"name": "CATL"}}}},
 {{"id": "1", "label": "Company", "properties": {{"name": "BMW"}}}}],
 "relationships": [{{"type": "suppliesTo", "start_node_id": "0", "end_node_id": "1",
-"properties": {{"evidence": "CATL supplies battery cells to BMW."}}}}]}}
+"properties": {{"status": "active", "event_date": "", "event_phrase": "supplies", "evidence": "CATL supplies battery cells to BMW."}}}}]}}
 
 Allowed schema:
 {schema}
@@ -182,6 +191,29 @@ suppliesTo (A → B):
   operation is clearly the receiving customer.
 - Sample shipments, prototypes, C-samples, qualification/evaluation batches, or
   prospective supply talks alone do NOT establish commercial suppliesTo.
+- A bid, tender or order that was lost or never signed is NOT suppliesTo.
+
+TIME STATUS (required for every suppliesTo):
+- Extract the relationship even if it has ended, is ending, or has not started.
+  Direction stays supplier → customer, whichever side ended it.
+- Add to "properties":
+  "status", exactly one of:
+    active         supply is happening now
+    started        the text says deliveries have begun
+    planned_start  agreed, announced or selected, not yet delivering
+    renewed        an existing supply contract was extended
+    planned_end    supply will stop at a future time
+    ended          supply stopped, was cancelled, or was replaced
+    past_only      described only as past, no ending event stated
+  "event_date": the date given for that status, as written; "" if none.
+    For a finished period give its last date. Never guess a date.
+  "event_phrase": the few words of the text that state the status.
+  "evidence": the complete sentence, word for word.
+- If the text reports two events for one pair (selected, later cancelled),
+  return one relationship per event.
+- A new supplier, a dispute or a bankruptcy alone does not mean "ended".
+  A temporary stop (strike, fire, suspension) is still "active".
+  Buying less or a price change is still "active".
 
 owns (A → B):
 - Means CURRENT ownership or control of B by A.

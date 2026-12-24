@@ -157,7 +157,7 @@ complete source sentence, taken from the document by code; the model's own quote
 - An undated document supports the relation but leaves `last_confirmed` empty.
 
 `edge_support.parquet` and each exported `suppliesTo` edge (`temporal`) carry the state,
-its reason, `since`, `end_date`, `last_confirmed` and `needs_review`. Suppliers whose state
+its reason, `start_date`, `end_date`, `last_confirmed` and `needs_review`. Suppliers whose state
 is not in `temporal.expandable_states` stay in the graph but are not searched further.
 Neo4j relationships carry the status and dates of each sentence in `evidence_records`, not
 the computed state.
@@ -287,8 +287,12 @@ MATCH ()-[r:suppliesTo]->() RETURN r.evidence, r.source_doc_ids LIMIT 25;
   entity's id. Repeated runs therefore cannot produce duplicate nodes.
 - **Two independent JSON controls.** `llm.json_mode` asks the server for guaranteed
   parseable JSON and applies to both prompts. `llm.structured_output` additionally
-  constrains Prompt 1 with the full JSON schema, which needs a grammar backend on the
-  server and is off by default.
+  constrains Prompt 1 with the full JSON schema. It is on by default and needs a grammar
+  backend on the server.
+- **Two readings of time.** The extractor and the judge state the status of a supply
+  relation independently: the judge is not shown the extractor's answer. An ending counts
+  only when both see it; otherwise the fact is kept as `uncertain` and closes nothing.
+  `judge_llm` lets a second model do the judging.
 - **No lexical graph in Neo4j.** `create_lexical_graph=False`, so Neo4j holds only the
   static ontology; the evidence trail lives in the facts Parquet layer.
 

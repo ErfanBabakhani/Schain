@@ -17,10 +17,11 @@ llm:
   temperature: 0.0
   # Ask the server for guaranteed-parseable JSON. Set false if the endpoint rejects it.
   json_mode: true
-  # Full JSON-schema-constrained decoding for Prompt 1. Off by default: it needs a
-  # grammar backend on the server (vLLM has one), and json_mode plus the strict prompt is
-  # enough in practice. Independent of json_mode, which still constrains Prompt 2.
-  structured_output: false
+  # JSON-schema-constrained decoding for Prompt 1. json_mode alone lets a model write a
+  # wrong field name, which loses the whole document. Needs a grammar backend on the
+  # server (vLLM and llama.cpp have one); set false for an endpoint without it.
+  # Independent of json_mode, which still constrains the other prompts.
+  structured_output: true
   request_timeout_seconds: 120
   max_tokens: 2048
   client_max_retries: 0

@@ -108,6 +108,16 @@ def test_a_date_that_is_not_in_the_text_is_dropped(invented):
     assert (fact["event_date"], fact["event_end"]) == (None, None)
 
 
+@pytest.mark.parametrize("sentence, stored", [
+    ("Takata ended its supply of airbags to Honda.", None),
+    ("On 1 March 2016 Takata ended its supply of airbags to Honda.", "1 March 2016"),
+])
+def test_the_publication_day_is_not_taken_for_the_event_date(sentence, stored):
+    row = candidate(sentence, extracted_status="ended", event_date="1 March 2016")
+    [fact], _ = validated(f"Published 1 March 2016\n\n{sentence}", row)
+    assert fact["event_date"] == stored
+
+
 def test_two_events_in_one_sentence_are_two_facts():
     text = "ZF stopped supplying axles to Porsche in 2020 but still supplies gearboxes to Porsche."
     rows = [candidate(text, "ZF", "Porsche", extracted_status=status, event_phrase=phrase)

@@ -78,7 +78,7 @@ def test_schema_is_rendered_compactly_not_as_a_dict_dump(ontology):
     full = SupplyChainERTemplate().format(
         text="T", schema=build_graph_schema(ontology).model_dump(exclude_none=True), examples="E"
     )
-    assert len(full) < 6000     # compact schema render; relation semantics may expand wording
+    assert len(full) < 7000     # compact schema render; relation semantics may expand wording
 
 
 # --- response parsing --------------------------------------------------------------

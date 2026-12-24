@@ -22,7 +22,7 @@ from schain.kg.validate import validate_facts_frame
 from schain.names import canonical_id
 from schain.pipeline import process_document
 
-from .conftest import StubLLM
+from .conftest import StubLLM, prompt_text
 
 
 def _fact(subject: str, relation: str, object_name: str, evidence: str, *,
@@ -278,7 +278,7 @@ class _SameLoopLLM(StubLLM):
         if self.loop_ids and loop_id not in self.loop_ids:
             raise RuntimeError("Event loop is closed")
         self.loop_ids.add(loop_id)
-        return LLMResponse(content=self._answer(input))
+        return LLMResponse(content=self._answer(prompt_text(input)))
 
 
 def test_three_documents_reuse_one_live_async_loop_and_resume_without_duplicates(

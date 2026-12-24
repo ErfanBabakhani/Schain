@@ -37,6 +37,9 @@ def state_of(*rows, as_of=TODAY):
     ("31 March 2024", None, "2024-03-31"),
     ("March 31, 2024", None, "2024-03-31"),
     ("2024-03-31", None, "2024-03-31"),
+    ("30/04/2026", None, "2026-04-30"),
+    ("30.4.2026", None, "2026-04-30"),
+    ("04/05/2026", None, "2026"),
     ("Q3 2025", None, "2025-07-01/2025-09-30"),
     ("the third quarter of 2025", None, "2025-07-01/2025-09-30"),
     ("second half of 2025", None, "2025-07-01/2025-12-31"),
@@ -82,6 +85,8 @@ def test_publication_date_formats_of_the_providers(value, retrieved, expected):
 @pytest.mark.parametrize("text, expected", [
     ("Published 4 March 2026\nCATL supplies BMW.", "2026-03-04"),
     ("Date: 2026-03-04\n\nCATL supplies BMW.", "2026-03-04"),
+    ("Published the 30/04/2026\n- BMW Group has awarded Lhyfe a contract.", "2026-04-30"),
+    ("Published 12 March 2016. LG Chem signed an agreement.", "2016-03-12"),
     ("MUNICH, March 4, 2026 - CATL supplies BMW.", "2026-03-04"),
     ("CATL supplied BMW until 4 March 2026.", None),
     ("CATL supplies BMW.", None),
@@ -162,6 +167,26 @@ def test_a_planned_end_is_active_until_then_and_uncertain_afterwards():
     assert state_of(plan, ended, as_of=date(2027, 3, 1)) == "ended"
 
 
+def test_a_planned_end_of_one_product_leaves_the_relation_active():
+    assert state_of(said("planned_end", "2026-12-10", "2027", scope="part")) == "active"
+
+
+def test_an_announced_end_or_start_asks_for_review_once_it_is_due():
+    def review(row, day):
+        return supply_state([row], day)["needs_review"]
+
+    for status in ("planned_end", "planned_start"):
+        assert not review(said(status, "2026-12-10", "2028"), TODAY)
+        assert review(said(status, "2026-12-10", "2028"), date(2028, 6, 1))
+        assert review(said(status, "2026-12-10"), TODAY)
+
+
+def test_a_renewal_is_not_the_start_of_the_relation():
+    renewed = supply_state([said("renewed", "2026-12-10", "2026")], TODAY)
+    assert (renewed["supply_state"], renewed["start_date"]) == ("active", None)
+    assert supply_state([said("active", "2026-12-10", "2020")], TODAY)["start_date"] == "2020"
+
+
 def test_a_renewal_cancels_an_earlier_planned_end():
     assert state_of(said("planned_end", "2026-01-10", "December 2027"),
                     said("renewed", "2026-06-10", doc="d2")) == "active"
@@ -184,9 +209,13 @@ def test_a_restart_or_renewal_after_the_ending_reopens_the_relation():
     assert state_of(ended, said("started", "2022-01-10", doc="d2")) == "active"
     assert state_of(ended, said("renewed", "2022-01-10", doc="d2")) == "active"
     assert state_of(ended, said("started", "2018-01-10", doc="d2")) == "ended"
+    # One text may report both, and call the second one simply "active".
+    assert state_of(said("ended", "2025-01-10", "2021"), said("active", "2025-01-10", "2024")) == "active"
+    assert state_of(said("ended", None, "2021"), said("active", None, "2024")) == "active"
+    assert state_of(said("ended", "2025-01-10", "2021"), said("active", "2025-01-10", "2015")) == "contested"
     restarted = supply_state([ended, said("started", "2022-01-10", "2021", doc="d2"),
                               said("started", "2011-01-10", "2010", doc="d3")], TODAY)
-    assert (restarted["since"], restarted["end_date"]) == ("2021", None)
+    assert (restarted["start_date"], restarted["end_date"]) == ("2021", None)
 
 
 def test_sources_that_disagree_after_the_ending():
