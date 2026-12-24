@@ -111,6 +111,7 @@ def test_direction_adjudication_ambiguous_rejects(tmp_path, expand_config):
 
 
 def test_evidence_second_pass_yes(tmp_path, expand_config):
+    expand_config["expansion"]["retrieval"]["evidence_second_pass"] = True  # off by default
     expand_config["storage"]["state_db"] = str(tmp_path / "state.db")
     llm = MagicMock()
     llm.invoke.return_value = MagicMock(content='{"decision":"YES","reason":"explicit"}')

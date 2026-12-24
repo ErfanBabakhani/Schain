@@ -159,14 +159,19 @@ def second_pass_evidence(
     config: dict[str, Any],
     row: dict[str, Any],
 ) -> str:
-    """Return YES / NO / AMBIGUOUS for an evidence_unclear candidate.
+    """Return YES / NO / AMBIGUOUS for an evidence_unclear candidate, or DISABLED.
+
+    Off by default: asking the same judge again mostly turned unsupported relations
+    into accepted ones. Set ``expansion.retrieval.evidence_second_pass`` to enable it.
 
     Semantic unsupported/ambiguous answers are final decisions — callers must not
     retry them as transport failures. The cached JSON also stores the full judge
     contract (supported, correct_relation, correct_direction, reason).
     """
     retrieval = (config.get("expansion") or {}).get("retrieval") or {}
-    if not retrieval.get("evidence_second_pass", True) or llm is None:
+    if not retrieval.get("evidence_second_pass", False):
+        return "DISABLED"
+    if llm is None:
         return "AMBIGUOUS"
     key = _hash_key(
         "evidence3",

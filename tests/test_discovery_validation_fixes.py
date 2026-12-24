@@ -191,9 +191,27 @@ def test_judge_may_use_the_names_in_the_quote(answer, count, expand_config, onto
     ({"decision": "YES", "correct_relation": "owns"}, "AMBIGUOUS"),
 ])
 def test_contradictory_second_pass_is_not_a_yes(reply, expected, expand_config):
+    expand_config["expansion"]["retrieval"]["evidence_second_pass"] = True  # off by default
     row = _fact("Bosch", "Company", "BMW", "Company", "Bosch supplies brakes to BMW.")
     for _ in range(2):  # fresh, then cached
         assert second_pass_evidence(JudgeLLM(second=reply), expand_config, row) == expected
+
+
+@pytest.mark.parametrize("setting, accepted_count", [(None, 0), (False, 0), (True, 1)])
+def test_second_pass_runs_only_when_enabled(setting, accepted_count, expand_config, ontology):
+    retrieval = expand_config["expansion"]["retrieval"]
+    assert retrieval["evidence_second_pass"] is False  # shipped configuration
+    if setting is None:  # an ingest config has no such key
+        del retrieval["evidence_second_pass"]
+    else:
+        retrieval["evidence_second_pass"] = setting
+    row = _fact("Bosch", "Company", "BMW", "Company", "Bosch supplies brakes to BMW.")
+    llm = JudgeLLM(batch="unclear", second={"decision": "YES", "supported": True})
+    accepted, rejected = _validate(row, expand_config, ontology, llm)
+    assert len(accepted) == accepted_count
+    # An unclear fact stays on file, apart from the contradicted ones.
+    assert rejected.get("rejection_reason", pd.Series(dtype=str)).tolist() == (
+        [] if accepted_count else ["evidence_not_entailed"])
 
 
 @pytest.mark.parametrize("broken", [RuntimeError("timeout"), "null"])
@@ -204,6 +222,7 @@ def test_failed_judge_calls_are_not_remembered(broken, expand_config):
                 raise broken
             return LLMResponse(content=broken)
 
+    expand_config["expansion"]["retrieval"]["evidence_second_pass"] = True  # off by default
     row = _fact("Bosch", "Company", "BMW", "Company", "Bosch supplies brakes to BMW.")
     edge = dict(subject="Bosch", obj="BMW", evidence=row["evidence"])
     good = JudgeLLM(second={"decision": "YES", "supported": True})

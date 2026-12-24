@@ -62,10 +62,11 @@ expansion:
     max_candidates_per_entity: 96
     # When the primary pass yields no expansion edge, escalate through search stages.
     zero_yield_rescue: true
-    # LLM-assisted steps: semantic adjudication of genuinely ambiguous candidates, a
-    # second evidence pass, and planned upstream queries during escalation.
+    # LLM-assisted steps: semantic adjudication of genuinely ambiguous candidates, an
+    # optional second evidence pass (off: it mostly accepted unsupported relations), and
+    # planned upstream queries during escalation.
     semantic_direction_adjudication: true
-    evidence_second_pass: true
+    evidence_second_pass: false
     query_planner_enabled: true
     query_planner_max_categories: 8
     query_planner_max_queries: 12

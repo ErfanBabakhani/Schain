@@ -286,6 +286,7 @@ def test_semantic_judge_rejects_distributor_and_planned_owns(tmp_path, expand_co
     assert verdict["status"] == "unsupported"
     assert verdict["supported"] is False
 
+    expand_config["expansion"]["retrieval"]["evidence_second_pass"] = True  # off by default
     llm2 = MagicMock()
     llm2.invoke.return_value = MagicMock(content=json.dumps({
         "supported": False, "decision": "NO", "correct_relation": "none",

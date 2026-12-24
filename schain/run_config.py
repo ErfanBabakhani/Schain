@@ -188,7 +188,7 @@ def _add_summary(snapshot: dict[str, Any], config: dict[str, Any]) -> None:
         "search_escalation_policy": {
             "zero_yield_rescue": retrieval.get("zero_yield_rescue", True),
             "semantic_direction_adjudication": retrieval.get("semantic_direction_adjudication", True),
-            "evidence_second_pass": retrieval.get("evidence_second_pass", True),
+            "evidence_second_pass": retrieval.get("evidence_second_pass", False),
             "max_title_lookups_per_entity": retrieval.get("max_title_lookups_per_entity"),
         },
         "retrieval_settings": _safe(expansion),

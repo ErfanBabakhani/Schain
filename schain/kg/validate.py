@@ -1094,7 +1094,8 @@ def validate_facts_frame(
                 row["validation_status"] = row.get("validation_status") or "accepted"
                 accepted_rows.append(row)
             elif decision == "unclear":
-                # Bounded second-pass semantic judgment for grounded, named, ontology-valid facts.
+                # Optional second question to the judge; when it is off, an unclear fact is
+                # kept in rejected_facts as evidence_not_entailed.
                 from ..llm.adjudication import second_pass_evidence
                 second = second_pass_evidence(llm, config, row)
                 if second == "YES":
@@ -1109,7 +1110,7 @@ def validate_facts_frame(
                 else:
                     rejection_reason = (
                         "evidence_not_entailed"
-                        if second == "AMBIGUOUS" else "evidence_contradicts"
+                        if second in ("AMBIGUOUS", "DISABLED") else "evidence_contradicts"
                     )
                     trace_check(
                         row, "semantic_entailment", executed=True,
