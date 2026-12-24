@@ -119,11 +119,11 @@ EXAMPLES = {
         {("Northvolt", "BMW"): ("ended", "2024", None)}),
     "former": (
         "Takata, a former supplier to Honda, supplied airbag inflators to Honda until 2015.", "2017-06-26",
-        [("Takata", "Honda", None, "supplied until", "past_only", "2015")],
+        [("Takata", "Honda", None, "supplied until", "ended", "2015")],
         {("Takata", "Honda"): ("ended", "2015", None)}),
     "past period": (
         "Between 2010 and 2014, Panasonic supplied battery cells to Fisker.", None,
-        [("Panasonic", "Fisker", None, "supplied", "past_only", "2014")],
+        [("Panasonic", "Fisker", None, "supplied", "ended", "2014")],
         {("Panasonic", "Fisker"): ("ended", "2014", None)}),
     "ends next month": (
         "Samsung SDI will stop supplying battery cells to Rivian at the end of next month.", "2026-12-10",
@@ -131,13 +131,13 @@ EXAMPLES = {
         {("Samsung SDI", "Rivian"): ("ending", "2027-01", None)}),
     "bankrupt": (
         "Britishvolt supplied battery cells to Lotus before it went bankrupt and closed its factory.",
-        "2023-01-17", [("Britishvolt", "Lotus", None, "supplied before", "past_only")],
+        "2023-01-17", [("Britishvolt", "Lotus", None, "supplied before", "ended")],
         {("Britishvolt", "Lotus"): ("ended", None, None)}),
     "replaced": (
         " ".join(SWITCHED), "2026-11-02",
         [("Michelin", "Ford", SWITCHED[0], "replaced with", "active"),
          ("Firestone", "Ford", SWITCHED[1], "previously supplied", "past_only")],
-        {("Michelin", "Ford"): ("active", None, "2026-11-02"), ("Firestone", "Ford"): ("ended", None, None)}),
+        {("Michelin", "Ford"): ("active", None, "2026-11-02"), ("Firestone", "Ford"): ("uncertain", None, None)}),
     "old announcement": (
         f"Published 12 March 2016. {LG}", "2016-03-12",
         [("LG Chem", "Faraday Future", LG, "signed an agreement", "planned_start")],
@@ -229,7 +229,7 @@ def test_the_exported_graph_carries_state_and_dated_evidence(run):
     assert edge["temporal"]["supply_state"] == "ended" and edge["temporal"]["end_date"] == "2015"
     [evidence] = edge["evidence"]
     assert (evidence["supply_status"], evidence["event_date"], evidence["published_at"]) == (
-        "past_only", "2015", "2017-06-26")
+        "ended", "2015", "2017-06-26")
     assert bundle["metadata"]["as_of"] == "2026-12-24"
     assert bundle["statistics"]["supply_states"] == {"ended": 1}
     json.dumps(bundle, allow_nan=False)

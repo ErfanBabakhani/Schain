@@ -81,7 +81,7 @@ _RESUMES = re.compile(
     r"\b(?:resum\w*|re-?start\w*|again|renew\w*|reinstat\w*|new\s+(?:\w+\s+)?"
     r"(?:agreement|contract|deal))\b", re.I)
 # Conclusions that rest on something no source has confirmed.
-_REVIEW_REASONS = {"only_described_as_past", "renewal_date_passed", "agreement_in_same_report"}
+_REVIEW_REASONS = {"renewal_date_passed", "agreement_in_same_report"}
 _AGO = re.compile(r"\b(\d+|an?)\s+(hour|day|week|month|year)s?\s+ago\b", re.I)
 
 
@@ -335,6 +335,9 @@ class _Claim:
         self.scope = text_of(row.get("judged_scope")) or "relation"
         self.whole = self.scope not in ("part", "unknown")
         self.status = text_of(row.get("supply_status")) or "active"
+        # One model read an ending, the other only a past period.
+        self.disputed = {
+            text_of(row.get("extracted_status")), text_of(row.get("judged_status"))} == CLOSED
         # "Ended next March" is a plan, whatever tense the models read into it.
         self.in_future = bool(start and start > (self.published or as_of))
         said = f"{text_of(row.get('evidence'))} {text_of(row.get('event_phrase'))}"
@@ -410,7 +413,9 @@ def supply_state(rows: Iterable[dict[str, Any]], as_of: Optional[date] = None) -
         "end_date": format_period(end) if state != "planned" else None,
         "last_confirmed": confirmed.isoformat() if confirmed else None,
         "needs_review": (
-            state in ("contested", "uncertain")
+            state == "contested"
+            # When both models read only a past period, a second look tells nothing new.
+            or (state == "uncertain" and reason != "only_described_as_past")
             or reason in _REVIEW_REASONS
             or (state != "ended" and doubtful)
             # An end or a start was announced and may have happened by now.
@@ -422,14 +427,11 @@ def supply_state(rows: Iterable[dict[str, Any]], as_of: Optional[date] = None) -
 def _endings(claims) -> tuple[list[_Claim], list[_Claim]]:
     """The claims that close the whole relation, and those that only cast doubt on it.
 
-    "A supplied B in 2020" does not say that supply stopped. It closes a relation only
-    when no other document reports supply. An ending of unknown scope never closes one.
+    Only an ending that both models read closes a relation. "A supplied B in 2020" does not
+    say that supply stopped, and an ending of unknown scope may concern one product.
     """
-    explicit = [claim for claim in claims if claim.status == "ended" and claim.whole]
     past = [claim for claim in claims if claim.status == "past_only" and claim.whole]
     supplying = [claim for claim in claims if claim.status in OPEN | {"planned_end"}]
-    contradicted = [
-        claim for claim in past if any(other.doc_id != claim.doc_id for other in supplying)]
     confirmed = max((c.published for c in supplying if c.published), default=None)
     doubts = [claim for claim in claims if claim.status == UNCERTAIN]
     doubts += [
@@ -437,9 +439,9 @@ def _endings(claims) -> tuple[list[_Claim], list[_Claim]]:
         if claim.scope == "unknown" and claim.status in CLOSED | {"planned_end"}]
     # A past period from before the last confirmation is history, not a doubt.
     doubts += [
-        claim for claim in contradicted
-        if not (claim.event and confirmed and claim.event[1] < confirmed)]
-    return explicit or [claim for claim in past if claim not in contradicted], doubts
+        claim for claim in past if (supplying or claim.disputed)
+        and not (claim.event and confirmed and claim.event[1] < confirmed)]
+    return [claim for claim in claims if claim.status == "ended" and claim.whole], doubts
 
 
 def _latest_event(claims) -> Optional[Period]:
@@ -525,8 +527,7 @@ def _after_ending(claims, endings, as_of: date) -> tuple[str, str, Optional[Peri
         for claim in agreements + [c for c in claims if c.status in ("started", "renewed")]
     ):
         return "ended", "agreement_in_same_report", end
-    explicit = closing.status == "ended"
-    return "ended", "explicit_ending" if explicit else "only_described_as_past", end
+    return "ended", "explicit_ending", end
 
 
 def _open_period(claims, as_of: date) -> tuple[str, str, Optional[Period]]:
@@ -564,6 +565,8 @@ def _open_period(claims, as_of: date) -> tuple[str, str, Optional[Period]]:
     planned = [claim for claim in claims if claim.status == "planned_start"]
     if planned:
         return "planned", "agreed_not_started", _latest_event(planned)
+    if any(claim.status == "past_only" and claim.whole for claim in claims):
+        return "uncertain", "only_described_as_past", None
     closed = [claim for claim in claims if claim.status in CLOSED] + partial
     if closed:
         part = any(claim.scope == "part" for claim in closed)

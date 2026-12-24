@@ -176,8 +176,9 @@ complete source sentence, taken from the document by code; the model's own quote
 - After an ending, only an explicit restart or renewal, or supply dated later, reopens the
   relation. Another page that just says "A supplies B" makes it `contested`: it may repeat
   old wording. Every later period (plan, ending, restart) follows the same rules.
-- "A supplied B in 2020" ends a relation only when no other document reports supply, and
-  such an ending always needs review. An ending of unclear scope never ends the relation.
+- Only an ending that both models read ends a relation. "A supplied B in 2020" alone gives
+  `uncertain`, and needs review when one of the models read an ending. An ending of unclear
+  scope never ends the relation.
 - A renewal for a later date does not show supply before that date.
 - An event date is kept only if the evidence sentence states it, otherwise it stays empty.
   The answers of both models stay in `extracted_date` and `judged_date`.

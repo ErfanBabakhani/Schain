@@ -343,12 +343,22 @@ def test_two_reports_of_the_same_day_that_disagree_are_contested():
                     said("active", "2024-05-01", doc="2")) == "contested"
 
 
-def test_a_past_period_closes_a_relation_only_when_nobody_reports_supply():
+@pytest.mark.parametrize("extracted, judged, state, review", [
+    ("past_only", "past_only", "uncertain", False),
+    ("past_only", "ended", "uncertain", True),
+    ("ended", "past_only", "uncertain", True),
+    ("ended", "ended", "ended", False),
+])
+def test_only_an_ending_that_both_models_read_closes_a_relation(extracted, judged, state, review):
+    fact = {**said(settle_status(extracted, judged), "2024-05-01", "2020"),
+            "extracted_status": extracted, "judged_status": judged}
+    result = supply_state([fact], TODAY)
+    assert (result["supply_state"], result["needs_review"]) == (state, review)
+
+
+def test_a_past_period_does_not_end_a_relation_that_is_reported():
     past = said("past_only", "2024-05-01", "2020", doc="1")
-    alone = supply_state([past], TODAY)
-    assert (alone["supply_state"], alone["needs_review"]) == ("ended", True)
-    both = supply_state([said("active", "2023-05-01", doc="2"), past], TODAY)
-    assert both["supply_state"] == "active"
+    assert state_of(said("active", "2023-05-01", doc="2"), past) == "active"
     undated = supply_state([said("active", "2023-05-01", doc="2"),
                             said("past_only", "2024-05-01", doc="1")], TODAY)
     assert (undated["supply_state"], undated["needs_review"]) == ("active", True)
