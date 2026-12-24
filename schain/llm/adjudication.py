@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any, Optional
 
@@ -16,6 +17,7 @@ from json_repair import repair_json
 
 from ..audit import prompt_hash
 from ..config import storage_path
+from ..kg.temporal import contains_name
 
 logger = logging.getLogger(__name__)
 
@@ -111,12 +113,17 @@ description instead. Which company is meant?
 
 Return:
 {{
+  "actor": "the words of the marked sentence that stand for the {role}",
   "company": "its name as written in the passage, or unknown",
-  "quote": "the words of the passage that show it, word for word, or empty"
+  "quote": "the words of the passage that say this actor is that company, word
+    for word, or empty"
 }}
 
 Rules:
 - Use only the passage. Never use outside knowledge.
+- "quote" must connect the actor to the company and contain the company's name:
+  "ABC owns the Leipzig plant" explains "this plant". A sentence that only
+  mentions a company does not. Without such words answer unknown.
 - A plant, site or factory stands for a company only if the passage says which
   company owns or runs it.
 - A company that sells software, equipment or services to a plant does not run it.
@@ -124,6 +131,11 @@ Rules:
   says so.
 - If more than one company is possible, answer unknown.
 """
+
+
+_SITE = re.compile(
+    r"\b(?:plant|factory|gigafactory|facility|site|mill|refinery|smelter|foundry|mine|shipyard|works)"
+    r"\b", re.I)
 
 
 def _hash_key(*parts: str) -> str:
@@ -287,7 +299,8 @@ def company_meant(
 ) -> Optional[str]:
     """The company a sentence means by "it" or "the plant", or None when the text is unclear.
 
-    The answer counts only with a quote that really stands in the passage.
+    The answer counts only with words of the passage that name the company and, when the
+    sentence speaks of a plant, speak of a plant too.
     """
     prompt = UNNAMED_ACTOR_PROMPT.format(context=context, sentence=sentence, role=role)
     key = _hash_key("actor", *_judge_identity(llm, UNNAMED_ACTOR_PROMPT), prompt)
@@ -310,8 +323,13 @@ def company_meant(
         finally:
             if hasattr(llm, "stage") and previous is not None:
                 llm.stage = previous
-    company = " ".join(str(parsed.get("company") or "").split())
-    quote = " ".join(str(parsed.get("quote") or "").split())
-    if not company or company.casefold() == "unknown" or not quote:
+    passage, place = " ".join(context.split()).casefold(), " ".join(sentence.split()).casefold()
+    actor, company, quote = (
+        " ".join(str(parsed.get(key) or "").split()) for key in ("actor", "company", "quote"))
+    if not (actor and company and quote) or company.casefold() == "unknown":
         return None
-    return company if quote.casefold() in " ".join(context.split()).casefold() else None
+    explained = (
+        contains_name(place, actor.casefold()) and quote.casefold() in passage
+        and contains_name(quote.casefold(), company.casefold())
+        and (not _SITE.search(actor) or _SITE.search(quote)))
+    return company if explained else None

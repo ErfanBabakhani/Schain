@@ -8,6 +8,7 @@ import pytest
 from schain import state
 from schain.config import load_config, storage_path
 from schain.documents import load_document, make_document
+from schain.ingest import run_ingest
 from schain.kg.entity_types import company_type_hint
 from schain.kg.resolve import MAX_KNOWN_CANDIDATES, _likely_known
 from schain.kg.temporal import publication_date_in_text
@@ -19,7 +20,7 @@ from .conftest import REPO_ROOT, StubLLM
 
 
 @pytest.mark.parametrize("name", [
-    "Germany", "China", "the Netherlands", "U.S.", "US", "USA", "UK", "South Korea", "Europe",
+    "Germany", "China", "the Netherlands", "U.S.", "US", "USA", "UK", "South Korea", "Europe", "Côte d’Ivoire",
 ])
 def test_a_country_is_not_a_company(name):
     assert company_type_hint(name) == (None, "country_not_company")
@@ -103,15 +104,20 @@ def test_texts_that_differ_only_at_the_end_are_judged_separately(tmp_path):
     assert len(llm.prompts) == 2
 
 
-PASSAGE = "ABC owns the Leipzig plant. This plant also supplied Ford."
+PASSAGE = "XYZ sells software. ABC owns the Leipzig plant. This plant also supplied Ford."
 
 
-@pytest.mark.parametrize("reply, expected", [
-    ({"company": "ABC", "quote": "ABC owns the Leipzig plant"}, "ABC"),
-    ({"company": "unknown", "quote": ""}, None),
-    ({"company": "XYZ", "quote": "XYZ runs the plant"}, None),
+@pytest.mark.parametrize("actor, company, quote, expected", [
+    ("This plant", "ABC", "ABC owns the Leipzig plant.", "ABC"),
+    ("", "unknown", "", None),
+    # A quote that is not in the text, that names nobody, or that explains nothing.
+    ("This plant", "XYZ", "XYZ runs the plant", None),
+    ("This plant", "XYZ", "ABC owns the Leipzig plant.", None),
+    ("This plant", "XYZ", "XYZ sells software.", None),
+    ("The mill", "ABC", "ABC owns the Leipzig plant.", None),
 ])
-def test_who_is_meant_needs_a_quote_from_the_text(tmp_path, reply, expected):
+def test_who_is_meant_needs_words_that_explain_it(tmp_path, actor, company, quote, expected):
+    reply = {"actor": actor, "company": company, "quote": quote}
     assert company_meant(Answering(reply), storage(tmp_path), "This plant also supplied Ford.",
                          PASSAGE, "supplier") == expected
 
@@ -163,7 +169,7 @@ def test_a_country_cannot_become_a_supplier(read):
 
 MARKED = "This plant also supplies engine parts to Ford."
 ABOUT = f"ABC owns the plant in Leipzig. {MARKED}"
-MEANT = {"company": "ABC", "quote": "ABC owns the plant"}
+MEANT = {"actor": "This plant", "company": "ABC", "quote": "ABC owns the plant"}
 
 
 @pytest.mark.parametrize("enabled, supplier, meant, kept", [
@@ -189,3 +195,40 @@ def test_the_unnamed_actor_question_is_off_by_default():
     config = load_config(REPO_ROOT / "config/ingest.yaml")
     assert config["validation"]["evidence"]["resolve_unnamed_actor"] is False
     assert config["validation"]["ontology"]["repair_invalid_relation"] is False
+
+
+def test_a_date_given_later_is_applied_without_reading_the_document_again(
+    ingest_config, ontology, tmp_path,
+):
+    sentence = "Bosch will stop supplying brakes to BMW next month."
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "note.txt").write_text(sentence, encoding="utf-8")
+    connection = state.connect(storage_path(ingest_config, "state_db"))
+
+    def ingest(day):
+        ingest_config["ingest"]["document_date"] = day
+        llm = Ending("Bosch", "BMW", sentence)
+        run_ingest(ingest_config, connection, llm, ontology, input_path=tmp_path / "docs")
+        fact = pd.read_parquet(storage_path(ingest_config, "extracted_facts")).iloc[0]
+        edge = pd.read_parquet(storage_path(ingest_config, "edge_support")).iloc[0]
+        return len(llm.prompts), fact.published_at, fact.event_start, edge.end_date
+
+    calls, published, start, end = ingest(None)
+    assert calls > 0 and pd.isna(published) and pd.isna(start) and pd.isna(end)
+    assert ingest("2024-05-10") == (0, "2024-05-10", "2024-06-01", "2024-06")
+    # A run without a date does not take the known one away.
+    assert ingest(None) == (0, "2024-05-10", "2024-06-01", "2024-06")
+    connection.close()
+
+
+class Ending(Reading):
+    """Both models read "will stop next month"."""
+
+    def _answer(self, prompt):
+        reply = super()._answer(prompt)
+        if reply == self.extraction:
+            graph = json.loads(reply)
+            graph["relationships"][0]["properties"].update(
+                status="planned_end", event_date="next month", event_phrase="will stop")
+            return json.dumps(graph)
+        return reply.replace('"status": "active"', '"status": "planned_end", "event_date": "next month"')

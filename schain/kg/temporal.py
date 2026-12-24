@@ -68,6 +68,20 @@ _EXPLICIT = [
 _RELATIVE_UNIT = re.compile(r"\b(this|last|next)\s+(week|month|year)\b", re.I)
 _RELATIVE_NAME = re.compile(
     rf"\b(last|next)\s+(?:{_MONTH}|({'|'.join(_SEASONS)}))(?!\w)", re.I)
+# A month without a year. "March" and "May" are also verbs, so they need a word before them.
+_TITLE_MONTH = "|".join(sorted((name.capitalize() for name in _MONTHS), key=len, reverse=True))
+_NO_YEAR = re.compile(
+    r"(?:\b(?P<before>\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?"
+    r"|\b(?i:in|since|until|till|by|from|on|of|during|before|after|through|early|late|mid"
+    r"|this|starting|beginning|effective)[\s-]+|(?!Mar|May))"
+    rf"\b(?P<month>{_TITLE_MONTH})\b\.?(?:\s+(?P<after>\d{{1,2}})(?:st|nd|rd|th)?\b)?")
+# "Extended until 2028" names the end of the new term, not the day it takes effect.
+_TERM_END = r"\b(?:until|till|through|to|expir\w+)\s+(?:(?:at|least|the|end|of|early|late|mid|in|on)\s+){0,5}"
+_RESUMES = re.compile(
+    r"\b(?:resum\w*|re-?start\w*|again|renew\w*|reinstat\w*|new\s+(?:\w+\s+)?"
+    r"(?:agreement|contract|deal))\b", re.I)
+# Conclusions that rest on something no source has confirmed.
+_REVIEW_REASONS = {"only_described_as_past", "renewal_date_passed", "agreement_in_same_report"}
 _AGO = re.compile(r"\b(\d+|an?)\s+(hour|day|week|month|year)s?\s+ago\b", re.I)
 
 
@@ -118,12 +132,8 @@ def _relative_period(text: str, published: date) -> Optional[Period]:
     return None
 
 
-def dates_in(text: Any, published: Optional[date] = None) -> list[Period]:
-    """Every date the text names, as its first and last possible day.
-
-    Relative dates such as "next month" need the publication date.
-    """
-    text = text_of(text)
+def _explicit_dates(text: str) -> tuple[list[Period], str]:
+    """The complete dates of a text, and the text without them."""
     found: list[Period] = []
     rest = text
     for pattern, build in _EXPLICIT:
@@ -132,9 +142,33 @@ def dates_in(text: Any, published: Optional[date] = None) -> list[Period]:
             if period:
                 found.append(period)
         rest = pattern.sub(lambda match: " " * len(match[0]), rest)
+    return found, rest
+
+
+def dates_in(text: Any, published: Optional[date] = None) -> list[Period]:
+    """Every date the text names, as its first and last possible day.
+
+    Relative dates such as "next month" need the publication date.
+    """
+    text = text_of(text)
+    found, _ = _explicit_dates(text)
     if published:
         relative = _relative_period(text, published)
         found += [relative] if relative else []
+    return found
+
+
+def _dates_without_year(sentence: str, published: date) -> list[Period]:
+    """What "in March" or "on 15 March" can mean: the last such date or the next one."""
+    found: list[Period] = []
+    for match in _NO_YEAR.finditer(_explicit_dates(sentence)[1]):
+        month, day = _MONTHS[match["month"].casefold()], match["before"] or match["after"]
+        near = [
+            period for year in range(published.year - 1, published.year + 2)
+            if (period := _day(year, month, day) if day else _months(year, month, 1))
+        ]
+        found += [period for period in near if period[0] <= published][-1:]
+        found += [period for period in near if period[0] > published][:1]
     return found
 
 
@@ -156,17 +190,26 @@ def event_date_in_sentence(
     both in the sentence are left open.
     """
     stated = dates_in(sentence, published)
+    if published:
+        stated += _dates_without_year(sentence, published)
     plain = " ".join(sentence.casefold().split())
     found: list[tuple[str, Optional[Period]]] = []
     for text in map(text_of, texts):
         if not text:
             continue
         period = parse_event_date(text, published)
-        words = " ".join(text.casefold().split())
-        if published:
-            # "In March" written in 2024 may be returned as "March 2024".
-            words = re.sub(rf"[\s,]*\b{published.year}$", "", words) or words
-        if period in stated or contains_name(plain, words):
+        if period is None:
+            # Words such as "the 1990s" are kept as written, without a period. A month on
+            # its own must be one here: "may" is usually a verb.
+            words = " ".join(text.casefold().split())
+            grounded = contains_name(plain, words) and (
+                words not in _MONTHS or any(
+                    _MONTHS[match["month"].casefold()] == _MONTHS[words]
+                    for match in _NO_YEAR.finditer(sentence)))
+        else:
+            # The model may be less precise than the sentence, never different from it.
+            grounded = any(period[0] <= day[0] and day[1] <= period[1] for day in stated)
+        if grounded:
             found.append((text, period))
     if len(found) == 2 and None not in (found[0][1], found[1][1]):
         (_, first), (_, second) = found
@@ -294,6 +337,12 @@ class _Claim:
         self.status = text_of(row.get("supply_status")) or "active"
         # "Ended next March" is a plan, whatever tense the models read into it.
         self.in_future = bool(start and start > (self.published or as_of))
+        said = f"{text_of(row.get('evidence'))} {text_of(row.get('event_phrase'))}"
+        self.says_again = _RESUMES.search(said) is not None
+        label = text_of(row.get("event_date"))
+        if self.status == "renewed" and self.in_future and label and re.search(
+                _TERM_END + re.escape(label), said, re.I):
+            self.event, self.in_future = None, False
         if self.in_future:
             if self.status in CLOSED:
                 self.status = "planned_end"
@@ -314,9 +363,9 @@ class _Claim:
 
     @property
     def open_on(self) -> Optional[date]:
-        """A day on which this open claim shows supply going on."""
+        """The day from which this open claim shows supply going on."""
         if self.status in ("started", "renewed") and self.event:
-            return min(self.event[0], self.published) if self.published else self.event[0]
+            return self.event[0]
         return self.published
 
 
@@ -362,7 +411,7 @@ def supply_state(rows: Iterable[dict[str, Any]], as_of: Optional[date] = None) -
         "last_confirmed": confirmed.isoformat() if confirmed else None,
         "needs_review": (
             state in ("contested", "uncertain")
-            or reason == "only_described_as_past"
+            or reason in _REVIEW_REASONS
             or (state != "ended" and doubtful)
             # An end or a start was announced and may have happened by now.
             or (state in ("ending", "planned") and (end is None or end[0] <= as_of))
@@ -408,13 +457,21 @@ def _after_ending(claims, endings, as_of: date) -> tuple[str, str, Optional[Peri
     def after(day: Optional[date]) -> bool:
         return closed_on is not None and day is not None and day > closed_on
 
-    planned = [
+    def follows(claim: _Claim) -> bool:
+        """Whether an agreement was made after the ending, and is not the one that ended."""
+        start = claim.event and claim.event[0]
+        if claim.doc_id == closing.doc_id or (
+                claim.published and claim.published == closing.published):
+            # "Selected to supply from 2026, but the order was cancelled" has a later date
+            # too. Only words such as "resume" show that this comes after the ending.
+            return after(start) and claim.says_again
+        return after(claim.published or start)
+
+    agreements = [
         claim for claim in claims
         # A renewal that takes effect later is an agreement, not supply.
-        if (claim.status == "planned_start" or (claim.status == "renewed" and claim.in_future))
-        and after(claim.published or (claim.event and claim.event[0]))
-        and claim.doc_id != closing.doc_id
-    ]
+        if claim.status == "planned_start" or (claim.status == "renewed" and claim.in_future)]
+    planned = [claim for claim in agreements if follows(claim)]
 
     def restarts(claim: _Claim) -> bool:
         if claim.status not in OPEN or claim.in_future:
@@ -424,10 +481,10 @@ def _after_ending(claims, endings, as_of: date) -> tuple[str, str, Optional[Peri
         if claim.status in ("started", "renewed"):
             return claim.event is None and after(claim.published)
         # "A supplies B" alone may be stale wording. It counts when a new agreement had
-        # been reported and its start date has passed.
+        # been reported and its stated start date has passed.
         return claim.published is not None and any(
             plan.published is not None and plan.published <= claim.published
-            and (plan.event is None or plan.event[0] <= claim.published)
+            and plan.event is not None and plan.event[0] <= claim.published
             for plan in planned)
 
     if any(restarts(claim) for claim in claims):
@@ -438,7 +495,7 @@ def _after_ending(claims, endings, as_of: date) -> tuple[str, str, Optional[Peri
                 and after(claim.published or (claim.event and claim.event[1])))
         ]
         state, reason, plan = _open_period(current, as_of)
-        return state, "resumed_after_end" if state == "active" else reason, plan
+        return state, "resumed_after_end" if reason == "supply_stated" else reason, plan
 
     ending_docs = {claim.doc_id for claim in claims if claim.status in CLOSED}
 
@@ -448,6 +505,8 @@ def _after_ending(claims, endings, as_of: date) -> tuple[str, str, Optional[Peri
         if claim.doc_id == closing.doc_id:
             return claim.status == "active"
         if claim.status in ("active", "planned_end"):
+            # The date of an active claim is not looked at: "has supplied B since 2019" in a
+            # newer source disagrees with an ending in 2022.
             if after(claim.published) and claim.doc_id not in ending_docs:
                 return True
         elif claim.event and claim.event[0] < (closed_on or date.max):
@@ -461,6 +520,11 @@ def _after_ending(claims, endings, as_of: date) -> tuple[str, str, Optional[Peri
         return "contested", "sources_disagree_on_ending", end
     if planned:
         return "planned", "new_agreement_after_end", _latest_event(planned)
+    if any(
+        claim.doc_id == closing.doc_id and not (claim.event and not after(claim.event[0]))
+        for claim in agreements + [c for c in claims if c.status in ("started", "renewed")]
+    ):
+        return "ended", "agreement_in_same_report", end
     explicit = closing.status == "ended"
     return "ended", "explicit_ending" if explicit else "only_described_as_past", end
 
@@ -472,25 +536,35 @@ def _open_period(claims, as_of: date) -> tuple[str, str, Optional[Period]]:
     if plans:
         plan = max(plans, key=lambda claim: (
             claim.published or date.min, claim.event or (date.min, date.min)))
-        renewed = any(
+        last = plan.event[1] if plan.event else None
+        cancelled = any(
             claim.status == "renewed" and claim.published and plan.published
-            and claim.published > plan.published for claim in opened
+            and claim.published > plan.published
+            # An agreement for next year does not show supply in between.
+            and not (claim.in_future and last and claim.event[0] > last + timedelta(days=1))
+            for claim in opened
         )
-        overdue = plan.event is not None and as_of > plan.event[1]
-        still_open = overdue and any(
-            claim.open_on and claim.open_on > plan.event[1] for claim in opened)
-        if not renewed and not still_open:
-            if overdue:
-                return "uncertain", "planned_end_passed", plan.event
-            return "ending", "planned_end", plan.event
+        overdue = last is not None and as_of > last
+        reopened = [
+            claim for claim in opened
+            if overdue and claim.open_on and last < claim.open_on <= as_of]
+        if not cancelled:
+            if not reopened:
+                return ("uncertain", "planned_end_passed", plan.event) if overdue else (
+                    "ending", "planned_end", plan.event)
+            if all(claim.in_future for claim in reopened):
+                return "active", "renewal_date_passed", None
     if opened:
         return "active", "supply_stated", None
-    if any(claim.status == "planned_end" and not claim.whole for claim in claims):
-        return "active", "only_part_ending", None
+    partial = [claim for claim in claims if claim.status == "planned_end" and not claim.whole]
+    # "Will stop supplying" says that something is supplied until then, whatever the scope.
+    if any(claim.event is None or as_of <= claim.event[1] for claim in partial):
+        part = any(claim.scope == "part" for claim in partial)
+        return "active", "only_part_ending" if part else "ending_scope_unknown", None
     planned = [claim for claim in claims if claim.status == "planned_start"]
     if planned:
         return "planned", "agreed_not_started", _latest_event(planned)
-    closed = [claim for claim in claims if claim.status in CLOSED]
+    closed = [claim for claim in claims if claim.status in CLOSED] + partial
     if closed:
         part = any(claim.scope == "part" for claim in closed)
         return "uncertain", "only_part_ended" if part else "ending_scope_unknown", None

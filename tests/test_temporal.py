@@ -15,14 +15,14 @@ from schain.kg.temporal import (
 TODAY = date(2026, 12, 24)
 
 
-def said(status, published=None, event=None, doc="d1", scope=None, extracted="2026-12-24"):
+def said(status, published=None, event=None, doc="d1", scope=None, extracted="2026-12-24", text=""):
     """One accepted fact, dated the way validation stores it."""
     period = parse_event_date(event, date.fromisoformat(published) if published else None)
     return {
         "doc_id": doc, "supply_status": status, "published_at": published,
         "event_start": period[0].isoformat() if period else None,
         "event_end": period[1].isoformat() if period else None,
-        "judged_scope": scope, "extracted_at": extracted,
+        "judged_scope": scope, "extracted_at": extracted, "event_date": event, "evidence": text,
     }
 
 
@@ -378,6 +378,69 @@ def test_the_order_of_the_facts_never_changes_the_result():
             assert supply_state(rows, date(2025, 3, 1)) == expected, rows
 
 
+def test_a_renewal_for_next_year_leaves_a_gap_after_the_announced_end():
+    rows = [
+        said("active", "2023-11-01", doc="1"),
+        said("planned_end", "2024-01-10", "March 2024", doc="2"),
+        said("renewed", "2024-02-10", "January 2025", doc="3"),
+    ]
+    states = [state_of(*rows, as_of=date(*day)) for day in (
+        (2024, 2, 15), (2024, 6, 1), (2025, 6, 1))]
+    assert states == ["ending", "uncertain", "active"]
+    assert supply_state(rows, date(2025, 6, 1))["needs_review"]
+    # Announced only after the end had passed: still nothing for the time in between.
+    late = [*rows[:2], said("renewed", "2024-04-10", "January 2025", doc="3")]
+    assert state_of(*late, as_of=date(2024, 6, 1)) == "uncertain"
+    for event in (None, "April 2024"):
+        assert state_of(*rows[:2], said("renewed", "2024-02-10", event, doc="3"),
+                        as_of=date(2024, 6, 1)) == "active"
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("The contract was extended until the end of 2028.", "active"),
+    ("The renewed contract starts in 2028.", "planned"),
+])
+def test_extended_until_a_day_is_not_effective_from_that_day(text, expected):
+    renewed = said("renewed", "2024-05-01", "2028", doc="2", text=text)
+    assert state_of(said("ended", "2023-05-01", "2023-05-01", doc="1"), renewed,
+                    as_of=date(2024, 6, 1)) == expected
+
+
+def test_one_text_can_report_the_end_and_the_next_start():
+    end = said("ended", "2024-02-01", "1 February 2024")
+    resumed = said("planned_start", "2024-02-01", "1 January 2025",
+                   text="The companies agreed to resume supply on 1 January 2025.")
+    assert state_of(end, resumed, as_of=date(2024, 6, 1)) == "planned"
+    # The same dates also fit an order that was cancelled before it began.
+    cancelled = said("planned_start", "2024-02-01", "1 January 2025",
+                     text="A was selected in 2023 to supply B from 1 January 2025.")
+    result = supply_state([end, cancelled], date(2024, 6, 1))
+    assert (result["supply_state"], result["needs_review"]) == ("ended", True)
+
+
+def test_an_agreement_without_a_date_does_not_show_that_supply_started():
+    assert state_of(
+        said("ended", "2024-02-10", "February 2024", doc="1"),
+        said("planned_start", "2024-03-10", doc="2"),
+        said("active", "2024-04-10", doc="3"), as_of=date(2024, 6, 1)) == "contested"
+
+
+def test_supplied_since_an_earlier_year_still_disagrees_with_an_ending():
+    """The date of an active claim says since when, not when the claim was true."""
+    assert state_of(
+        said("ended", "2022-02-10", "February 2022", doc="1"),
+        said("active", "2024-05-10", "2019", doc="2", text="A has supplied B since 2019."),
+    ) == "contested"
+
+
+@pytest.mark.parametrize("scope", ["part", "unknown"])
+def test_a_planned_end_that_may_be_partial_shows_supply_only_until_then(scope):
+    row = said("planned_end", "2024-02-10", "December 2024", scope=scope)
+    before = supply_state([row], date(2024, 6, 1))
+    assert (before["supply_state"], before["needs_review"]) == ("active", scope == "unknown")
+    assert state_of(row, as_of=date(2025, 6, 1)) == "uncertain"
+
+
 # --- dates come from the sentence about the event --------------------------------------
 
 @pytest.mark.parametrize("extracted, judged, expected", [
@@ -392,6 +455,24 @@ def test_the_order_of_the_facts_never_changes_the_result():
 def test_a_date_counts_only_when_the_sentence_states_it(extracted, judged, expected):
     sentence = "The agreement ended on 20 June 2025."
     assert event_date_in_sentence((extracted, judged), sentence)[0] == expected
+
+
+@pytest.mark.parametrize("text, sentence, expected", [
+    ("March 2024", "A supplied B in March 2023.", None),
+    ("May 2024", "A may supply B under the new contract.", None),
+    ("May", "A may supply B under the new contract.", None),
+    ("March 2024", "A will march on and supply B.", None),
+    ("March 2024", "A supplied B in March.", "2024-03"),
+    ("March 2025", "A will supply B from March.", "2025-03"),
+    ("March 2023", "A supplied B in March.", None),
+    ("15 March 2024", "A stopped supplying B on 15 March.", "2024-03-15"),
+    ("March 15, 2024", "A stopped supplying B on March 15.", "2024-03-15"),
+    ("2024", "A stopped supplying B on 15 March 2024.", "2024"),
+    ("15 March 2024", "A stopped supplying B in March 2024.", None),
+])
+def test_a_date_is_never_more_or_other_than_the_sentence_says(text, sentence, expected):
+    label, period = event_date_in_sentence((text, None), sentence, date(2024, 7, 1))
+    assert (format_period(period), label is not None) == (expected, expected is not None)
 
 
 def test_two_dates_of_one_sentence_are_not_chosen_between():

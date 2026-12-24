@@ -31,6 +31,11 @@ Switzerland|Syria|Taiwan|Tajikistan|Tanzania|Thailand|Togo|Trinidad and Tobago|T
 Turkmenistan|Uganda|Ukraine|United Arab Emirates|UAE|United Kingdom|Great Britain|Britain|England|
 Scotland|Wales|Northern Ireland|UK|United States|United States of America|US|USA|America|Uruguay|
 Uzbekistan|Venezuela|Vietnam|Viet Nam|Yemen|Zambia|Zimbabwe|
+Antigua and Barbuda|Bahamas|Barbados|Belize|Burma|Cabo Verde|Cape Verde|Comoros|Cote dIvoire|
+Dominica|East Timor|Timor Leste|Equatorial Guinea|Fiji|Greenland|Grenada|Guinea Bissau|Kiribati|
+Kingdom of Saudi Arabia|Maldives|Marshall Islands|Micronesia|Nauru|Palau|Republic of China|
+Republic of the Congo|Saint Lucia|Samoa|San Marino|Sao Tome and Principe|Seychelles|Slovak Republic|
+Solomon Islands|Swaziland|Tonga|Tuvalu|Vanuatu|Vatican City|Bosnia|
 Africa|Asia|Southeast Asia|Europe|Eastern Europe|Western Europe|European Union|EU|North America|
 South America|Latin America|Central America|Middle East|Oceania
 """

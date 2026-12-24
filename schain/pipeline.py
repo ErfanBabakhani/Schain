@@ -42,7 +42,7 @@ from .kg.facts import (
 from .kg.integrity import enforce_referential_integrity
 from .kg.resolve import resolve_entities
 from .kg.support import refresh_edge_support
-from .kg.validate import persist_rejected, validate_facts_frame
+from .kg.validate import persist_rejected, redate_facts, validate_facts_frame
 from .kg.writer import (
     ensure_constraints,
     facts_to_graph_rows,
@@ -190,6 +190,29 @@ def _persist_document(
     if stored.empty:
         upsert_normalized_parquet(document, normalized)
     return document
+
+
+def update_publication_date(document: dict[str, Any], config: dict[str, Any], connection) -> bool:
+    """Apply a publication day that became known after the document was read.
+
+    What depends on it is computed again from the stored facts; no model runs. A document
+    that is already in Neo4j is written again by the next run that saves.
+    """
+    doc_id, published = document["doc_id"], document.get("published_at")
+    stored = _load_persisted_document(config, doc_id) if published else None
+    if stored is None or stored.get("published_at") == published:
+        return False
+    logger.info("doc %s: publication date %s -> %s", doc_id, stored.get("published_at"), published)
+    upsert_normalized_parquet(
+        {**stored, "published_at": published}, storage_path(config, "normalized_documents"))
+    for name in ("extracted_facts", "rejected_facts"):
+        path = storage_path(config, name)
+        if path.exists():
+            atomic_write_parquet(redate_facts(pd.read_parquet(path), doc_id, published), path)
+    refresh_edge_support(config)
+    if state.document_status(connection, doc_id) == state.COMMITTED:
+        state.set_document_status(connection, doc_id, state.RESOLVED)
+    return True
 
 
 def clear_generated_data(config: dict[str, Any]) -> list[str]:

@@ -118,6 +118,8 @@ def merge_relationships(
             allow_nan=False,
         )
         row["fact_ids"] = [record["fact_id"]] if record["fact_id"] else []
+        # A fact written again, for example with a corrected date, replaces its old record.
+        row["same_fact"] = f'"fact_id":{json.dumps(record["fact_id"])},' if record["fact_id"] else None
         row["source_urls"] = sorted({
             record[key] for key in ("source_url", "canonical_source_url", "retrieval_url")
             if record[key]
@@ -142,7 +144,9 @@ def merge_relationships(
             "    r.source_urls = [u IN coalesce(r.source_urls, []) "
             "                     WHERE NOT u IN row.source_urls] + row.source_urls, "
             "    r.evidence_records = [v IN coalesce(r.evidence_records, []) "
-            "                          WHERE v <> row.evidence_record] + [row.evidence_record]"
+            "                          WHERE v <> row.evidence_record AND "
+            "                          (row.same_fact IS NULL OR NOT v CONTAINS row.same_fact)"
+            "                         ] + [row.evidence_record]"
         )
         for batch in _batched(rows, batch_size):
             driver.execute_query(query, rows=batch, database_=database)

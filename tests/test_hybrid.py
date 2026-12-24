@@ -190,11 +190,33 @@ def test_report_shows_a_relation_the_web_changed_and_a_gap_it_filled(config, db,
     assert [(c["supplier"], c["state_in_documents"], c["state_with_web"])
             for c in report["changed_by_web"]] == [("S", "active", "ended")]
     # The web named this relation, but only to say that it is over: that confirms nothing.
-    assert {key: report["counts"][f"relations_{key}_on_web"] for key in ("ended", "unclear")} == {
-        "ended": 1, "unclear": 0}
-    assert report["counts"]["relations_confirmed_by_web"] == 0
+    assert web_counts(report) == (0, 1, 0)
     assert report["supplier_found_by_web"] == ["S"]
     assert report["counts"]["relations_added_by_web"] == 1
+
+
+def web_counts(report):
+    return tuple(report["counts"][f"relations_{key}"] for key in (
+        "confirmed_by_web", "different_on_web", "unclear_on_web"))
+
+
+@pytest.mark.parametrize("in_documents, on_web, expected", [
+    ("active", "active", (1, 0, 0)), ("ended", "ended", (1, 0, 0)),
+    ("ended", "active", (0, 1, 0)), ("planned_start", "started", (0, 1, 0)),
+    ("active", "uncertain", (0, 0, 1)),
+])
+def test_the_web_confirms_only_what_the_documents_say(config, db, in_documents, on_web, expected):
+    from .test_expand import facts_frame
+
+    facts = pd.concat([
+        facts_frame().assign(fact_id=doc, doc_id=doc, content_source=source, supply_status=status,
+                             published_at="2025-01-10")
+        for doc, source, status in (("d", "file", in_documents), ("w", "full_text", on_web))
+    ], ignore_index=True)
+    path = storage_path(config, "extracted_facts")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    facts.to_parquet(path, index=False)
+    assert web_counts(coverage_report(config, db)) == expected
 
 
 def test_an_unclear_origin_counts_as_private(config, db, ontology):

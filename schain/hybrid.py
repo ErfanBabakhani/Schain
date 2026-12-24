@@ -139,6 +139,10 @@ def _without_supplier(edges: dict[str, dict], companies: dict[str, str]) -> dict
     return {key: name for key, name in companies.items() if key not in supplied}
 
 
+# What a state says about supply; the other states say nothing definite.
+_SAYS = {"active": "supplies", "ending": "supplies", "ended": "ended", "planned": "planned"}
+
+
 def coverage_report(
     config: dict[str, Any], connection, withheld: Optional[dict[str, str]] = None,
 ) -> dict[str, Any]:
@@ -158,10 +162,12 @@ def coverage_report(
             "state": row["supply_state"], "document_count": int(row["document_count"]),
         }
         if row["evidence_origin"] == "both":
-            # The web can name a relation of the documents only to say that it is over.
-            state = web[key]["supply_state"] if key in web else "uncertain"
-            item["web_says"] = {"active": "supplies", "ending": "supplies", "ended": "ended"}.get(
-                state, "unclear")
+            # The same relation on the web is a confirmation only if both say the same of it.
+            said = [_SAYS.get(edges[key]["supply_state"] if key in edges else None)
+                    for edges in (documents, web)]
+            item["documents_say"], item["web_says"] = (answer or "unclear" for answer in said)
+            item["web"] = ("unclear" if None in said
+                           else "confirms" if said[0] == said[1] else "differs")
         relations.setdefault(row["evidence_origin"] or "unknown", []).append(item)
         before = documents.get(key)
         if before is not None and before["supply_state"] != row["supply_state"]:
@@ -170,8 +176,8 @@ def coverage_report(
                 "state_in_documents": before["supply_state"], "state_with_web": row["supply_state"],
             })
 
-    def web_says(answer: str) -> int:
-        return sum(item["web_says"] == answer for item in relations["both"])
+    def web_answer(answer: str) -> int:
+        return sum(item["web"] == answer for item in relations["both"])
 
     companies: dict[str, str] = {}
     if not from_files.empty:
@@ -185,9 +191,9 @@ def coverage_report(
         "counts": {
             "relations_in_documents": len(documents),
             "relations_only_in_documents": len(relations["documents"]),
-            "relations_confirmed_by_web": web_says("supplies"),
-            "relations_ended_on_web": web_says("ended"),
-            "relations_unclear_on_web": web_says("unclear"),
+            "relations_confirmed_by_web": web_answer("confirms"),
+            "relations_different_on_web": web_answer("differs"),
+            "relations_unclear_on_web": web_answer("unclear"),
             "relations_added_by_web": len(relations["web"]),
             "relations_changed_by_web": len(changed),
             "companies_in_documents": len(companies),

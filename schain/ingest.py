@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 from . import state
 from .documents import iter_input_files, load_document
-from .pipeline import process_document
+from .pipeline import process_document, update_publication_date
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +99,7 @@ def _run_document(
     judge_llm=None,
 ) -> Optional[dict[str, Any]]:
     try:
+        update_publication_date(document, config, connection)
         return process_document(
             document, config, connection, llm, ontology, driver, judge_llm=judge_llm,
         )

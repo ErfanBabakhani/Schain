@@ -24,8 +24,8 @@ seed that only the documents name becomes Tier 1. Then the web search of `EXPAND
   `names_withheld`, and `hybrid_report.json` lists them under `names_not_searched`. Rerun
   with `--allow-name NAME` or `--search-private-names` to continue; nothing is read twice.
 - **Evidence is labelled.** Every edge has `evidence_origin`: `documents`, `web` or `both`.
-- **The report** (`data/hybrid/state/hybrid_report.json`) lists what the web confirmed, what
-  it calls ended or leaves unclear, what it added, which relations changed state (for example `active` in the documents and `ended`
+- **The report** (`data/hybrid/state/hybrid_report.json`) lists what the web confirmed (it
+  says the same as the documents), says differently or leaves unclear, what it added, which relations changed state (for example `active` in the documents and `ended`
   with the web), and which companies had no known supplier before and after.
 
 Both kinds of evidence count the same, and the dates decide the state of a relation. Search
@@ -178,7 +178,11 @@ complete source sentence, taken from the document by code; the model's own quote
   old wording. Every later period (plan, ending, restart) follows the same rules.
 - "A supplied B in 2020" ends a relation only when no other document reports supply, and
   such an ending always needs review. An ending of unclear scope never ends the relation.
+- A renewal for a later date does not show supply before that date.
 - An event date is kept only if the evidence sentence states it, otherwise it stays empty.
+  The answers of both models stay in `extracted_date` and `judged_date`.
+- A publication date given later (`--document-date`) corrects a document that was already
+  read, without asking the models again.
 - An undated document supports the relation but leaves `last_confirmed` empty.
 
 `edge_support.parquet` and each exported `suppliesTo` edge (`temporal`) carry the state,

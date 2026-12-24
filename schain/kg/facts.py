@@ -47,6 +47,8 @@ FACT_COLUMNS = [
     # supply_status combines the extractor's and the judge's independent readings.
     "supply_status", "extracted_status", "judged_status", "judged_scope",
     "event_phrase", "event_date", "event_start", "event_end", "published_at",
+    # The date each model read, before the check against the sentence.
+    "extracted_date", "judged_date",
 ]
 
 

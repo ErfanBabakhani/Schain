@@ -49,12 +49,12 @@ REJECTED_COLUMNS = [
     "repair_attempted", "repair_result",
     "model", "judge_model", "created_at",
     "extracted_status", "judged_status", "judged_scope",
-    "event_phrase", "event_date", "published_at",
+    "event_phrase", "event_date", "extracted_date", "judged_date", "published_at",
 ]
 
 _TIME_COLUMNS = (
     "supply_status", "extracted_status", "judged_status", "judged_scope",
-    "event_phrase", "event_date", "event_start", "event_end",
+    "event_phrase", "event_date", "event_start", "event_end", "extracted_date", "judged_date",
 )
 
 # FACT_COLUMNS already includes the additive quality/provenance fields.
@@ -271,7 +271,7 @@ def _reject_row(row: dict[str, Any], stage: str, reason: str, repair_attempted: 
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         **{key: row.get(key) for key in (
             "extracted_status", "judged_status", "judged_scope",
-            "event_phrase", "event_date", "published_at",
+            "event_phrase", "event_date", "extracted_date", "judged_date", "published_at",
         )},
     }
 
@@ -337,7 +337,7 @@ def _request_evidence_decisions(
     if not rows:
         return {}, set(), {}
     for row in rows:
-        row.update(judged_status=None, judged_scope=None, _judged_date=None)
+        row.update(judged_status=None, judged_scope=None, judged_date=None)
     row_by_id = {str(row["candidate_fact_id"]): row for row in rows}
     lines = []
     for row in rows:
@@ -420,7 +420,7 @@ def _request_evidence_decisions(
                 row_by_id[cid].update(
                     judged_status=read_status(item.get("status")),
                     judged_scope=scope if scope in ("relation", "part") else "unknown",
-                    _judged_date=text_of(item.get("event_date")) or None,
+                    judged_date=text_of(item.get("event_date")) or None,
                 )
 
     unresolved = expected - decisions.keys()
@@ -504,7 +504,7 @@ def _batch_evidence_validate(llm, rows: list[dict[str, Any]]) -> dict[str, str]:
             )
     for row in rows:
         judged = by_id[str(row["candidate_fact_id"])]
-        row.update({key: judged.get(key) for key in ("judged_status", "judged_scope", "_judged_date")})
+        row.update({key: judged.get(key) for key in ("judged_status", "judged_scope", "judged_date")})
     return decisions
 
 
@@ -582,15 +582,40 @@ def _sentence_around(
     return " ".join(sentences[first:last + 1]), around(first, last)
 
 
-def _settle_time(row: dict[str, Any]) -> None:
-    """Fix what an accepted supply fact says about time, from both models' readings."""
+def _settle_date(row: dict[str, Any]) -> None:
+    """The event date of a fact, from both models' readings and the sentence itself."""
     published = parse_event_date(row.get("published_at"))
     row["event_date"], period = event_date_in_sentence(
-        (row.pop("_extracted_date", None), row.pop("_judged_date", None)),
+        (row.get("extracted_date"), row.get("judged_date")),
         normalize_evidence_text(row.get("evidence")), published[0] if published else None,
     )
     row["event_start"] = period[0].isoformat() if period else None
     row["event_end"] = period[1].isoformat() if period else None
+
+
+def redate_facts(facts: pd.DataFrame, doc_id: str, published: str) -> pd.DataFrame:
+    """The facts with the publication day of one document corrected.
+
+    Dates such as "next month" are read again, from the stored answers of the models.
+    """
+    facts = facts.astype({
+        column: object for column in ("published_at", *_TIME_COLUMNS) if column in facts.columns})
+    for index in facts.index[facts.doc_id == doc_id]:
+        facts.at[index, "published_at"] = published
+        row = facts.loc[index].to_dict()
+        if row["relation"] != "suppliesTo" or "event_start" not in row:
+            continue
+        if not (text_of(row.get("extracted_date")) or text_of(row.get("judged_date"))):
+            row["extracted_date"] = row.get("event_date")  # stored before both were kept
+        _settle_date(row)
+        for column in ("event_date", "event_start", "event_end"):
+            facts.at[index, column] = row[column]
+    return facts
+
+
+def _settle_time(row: dict[str, Any]) -> None:
+    """Fix what an accepted supply fact says about time, from both models' readings."""
+    _settle_date(row)
     readings = [text_of(row.get(key)) or None for key in ("extracted_status", "judged_status")]
     # Both models are asked for a status. Facts read from a supplier list are not.
     unread = not any(readings) and row.get("extraction_path") != "structured_supplier_list"
@@ -797,7 +822,7 @@ def validate_facts_frame(
             row["direction_explicit"] = None
         # Never inherit stale validation assertions from an input frame.
         row.update(supply_status=None, judged_status=None, judged_scope=None,
-                   _extracted_date=row.get("event_date"))
+                   extracted_date=row.get("event_date"))
         row["ontology_valid"] = is_ontology_valid(
             str(row.get("subject_type")), str(row.get("relation")),
             str(row.get("object_type")), ontology,
