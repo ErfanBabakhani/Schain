@@ -807,6 +807,7 @@ def _build_nodes_and_edges(
             "source_urls": _unique_sorted(source_urls),
             "evidence": evidence_items,
             "expansion_relevant": expansion_relevant,
+            "evidence_origin": json_safe(fresh.get("evidence_origin")),
             "quality": {
                 "status": quality_status,
                 # Compatibility for older frontend readers; not computed from source counts.

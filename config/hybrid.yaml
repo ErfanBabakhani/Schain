@@ -1,0 +1,41 @@
+# HYBRID mode: read your own documents first, then search the web around them.
+#
+#   python -m schain hybrid --input path/to/docs --seed "Company name"
+#
+# Everything about the web search (tiers, budgets, providers, queries) comes from
+# expansion.yaml. The result says for every relation whether it is supported by your
+# documents, by the web, or by both; hybrid_report.json summarizes the difference.
+
+include:
+  - config/expansion.yaml
+
+mode: hybrid
+
+# No default seeds here: the company you start from is given with --seed.
+seeds: {ev_manufacturers: []}
+
+ingest:
+  input: data/corpus
+  file_patterns: ["*.txt", "*.md", "*.pdf"]
+
+hybrid:
+  # A web search sends the company's name to the search providers. Companies known only
+  # from your documents are therefore not searched, and the report lists them. Allow
+  # single names here or with --allow-name, or all of them with --search-private-names.
+  search_private_names: false
+  allowed_names: []
+
+# Its own checkpoint, so it never mixes with an INGEST or EXPAND experiment.
+storage:
+  raw_documents: data/hybrid/raw/documents.jsonl
+  normalized_documents: data/hybrid/processed/documents.parquet
+  extracted_facts: data/hybrid/processed/facts.parquet
+  extractions: data/hybrid/processed/extractions
+  search_results: data/hybrid/processed/search_results.parquet
+  entity_resolution: data/hybrid/processed/entity_resolution.parquet
+  rejected_facts: data/hybrid/processed/rejected_facts.parquet
+  edge_support: data/hybrid/processed/edge_support.parquet
+  verification_evidence: data/hybrid/processed/verification_evidence.parquet
+  extraction_integrity: data/hybrid/processed/extraction_integrity.json
+  state_db: data/hybrid/state/state.db
+  graph_export: outputs/hybrid_graph.json

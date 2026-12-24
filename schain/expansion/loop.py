@@ -15,7 +15,7 @@ import json
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import pandas as pd
 
@@ -392,11 +392,16 @@ def run_expand(
     checkpoint_manager=None, *, allowed_entity_keys: Optional[set[str]] = None,
     initialize_seeds: bool = True, retrieval_checkpoint=None,
     document_checkpoint_sink=None, judge_llm=None,
+    withheld_companies: Optional[Callable[[], set[str]]] = None,
 ) -> dict[str, Any]:
     """Expand under persisted budgets; all accepted facts survive scheduling stops.
 
     Runtime is enforced at cancellable unit boundaries. An in-flight model call can
     finish after the deadline; observed timings prevent starting likely overruns.
+
+    ``withheld_companies`` returns the queued companies that must not be searched now. It
+    is asked again before every company, because a web page may name one in the meantime.
+    They stay pending, so a later run that is allowed to search them picks them up.
     """
     ensure_run_snapshot(config)
     expansion, runtime = config.get("expansion", {}), config.get("runtime", {})
@@ -505,6 +510,14 @@ def run_expand(
                 effective_allowed = (
                     allowed if allowed_entity_keys is None else allowed & allowed_entity_keys
                 )
+            withheld = withheld_companies() if withheld_companies is not None else set()
+            if withheld:
+                queued = {item["entity_key"] for item in
+                          connection.execute("SELECT entity_key FROM frontier").fetchall()}
+                searchable = queued - withheld
+                effective_allowed = (
+                    searchable if effective_allowed is None else effective_allowed & searchable
+                )
             row = state.next_frontier_entity(
                 connection, max_tier,
                 max_expandable_entities_by_tier=scheduling_batch_sizes(expansion),
@@ -512,7 +525,7 @@ def run_expand(
                 allowed_entity_keys=effective_allowed,
             )
             if row is None:
-                summary["stop_reason"] = "frontier_empty"
+                summary["stop_reason"] = "names_withheld" if withheld else "frontier_empty"
                 break
             entity_name, entity_key, tier = row["entity_name"], row["entity_key"], int(row["tier"])
             if int(row["attempts"] or 0) == 1:

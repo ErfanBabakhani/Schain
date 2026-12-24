@@ -4,12 +4,32 @@ Reference for what SChain does to documents and to the graph. Setup and commands
 the [README](../README.md); the frozen V1 scope is in
 [PROJECT_DECISIONS.md](PROJECT_DECISIONS.md).
 
-## The two modes
+## The three modes
 
 | Mode | Input | Path |
 |---|---|---|
 | `INGEST` | documents you already have | normalize → deduplicate → Prompt 1 → Prompt 2 → validation → facts → Neo4j `MERGE` (optional). No search. |
 | `EXPAND` | seed companies | persistent frontier → tier-aware queries → retrieval → relevance and origin filters → Prompt 1 → Prompt 2 → ontology/evidence validation → facts → edge support → valid `suppliesTo` suppliers join the frontier at the next tier → Neo4j `MERGE` (optional), up to `max_tier`. |
+| `HYBRID` | documents you already have, plus the company to start from (`--seed`) | `INGEST`, then `EXPAND` on the same checkpoint. See below. |
+
+### HYBRID
+
+`python -m schain hybrid --input docs/ --seed "BMW"` reads the documents first. The supply
+relations they contain enter the tiers exactly like discovered ones, so a supplier of the
+seed that only the documents name becomes Tier 1. Then the web search of `EXPAND` runs.
+
+- **Names stay private.** A web search sends a company's name to the search providers. A
+  company is searched only if you named it (`--seed`, `--allow-name`) or an accepted fact
+  from a web page already contains it. The others stay queued, the run stops with
+  `names_withheld`, and `hybrid_report.json` lists them under `names_not_searched`. Rerun
+  with `--allow-name NAME` or `--search-private-names` to continue; nothing is read twice.
+- **Evidence is labelled.** Every edge has `evidence_origin`: `documents`, `web` or `both`.
+- **The report** (`data/hybrid/state/hybrid_report.json`) lists what the web confirmed, what
+  it added, which relations changed state (for example `active` in the documents and `ended`
+  with the web), and which companies had no known supplier before and after.
+
+Both kinds of evidence count the same, and the dates decide the state of a relation. Search
+effort is that of `EXPAND`; the gaps in the documents are reported, not searched first.
 
 Smoke, deep discovery, Colab and distributed runs are all `EXPAND` with a different
 configuration; see [config/README.md](../config/README.md).
@@ -300,10 +320,11 @@ MATCH ()-[r:suppliesTo]->() RETURN r.evidence, r.source_doc_ids LIMIT 25;
 
 ```text
 schain/
-├── __main__.py             CLI: ingest | expand | export | view | validate | evaluate
+├── __main__.py             CLI: ingest | expand | hybrid | export | view | validate | evaluate
 ├── config.py               config loading, include merge, search-limit precedence
 ├── pipeline.py             the per-document path shared by both modes
 ├── ingest.py               INGEST driver
+├── hybrid.py               HYBRID driver: INGEST, then EXPAND, then the comparison report
 ├── documents.py            loading, normalization, hashing, raw/normalized layers
 ├── names.py                deterministic name normalization and canonical ids
 ├── ontology.py             static ontology -> GraphSchema, and Prompt 1

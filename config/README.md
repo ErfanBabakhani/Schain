@@ -9,6 +9,7 @@ base.yaml                                   shared: model, storage, validation, 
 ├── ingest.yaml                             INGEST: documents you already have
 └── expansion.yaml                          EXPAND: seeds, tiers, retrieval, query templates
     ├── smoke.yaml                          few-minute end-to-end check (own data dir)
+    ├── hybrid.yaml                         HYBRID: your documents, then the web (own data dir)
     ├── colab_professor_expand.yaml         single Colab runtime, saving to Neo4j
     ├── distributed_neon_expand.yaml        many workers, one PostgreSQL experiment
     └── deep_discovery.yaml                 high-recall profile (versioned)
@@ -32,6 +33,7 @@ aliases), `relation_evidence.yaml` (what counts as evidence for each relation) a
 | seed companies, depth (`max_tier`), documents per run | `expansion.yaml` |
 | search providers, query templates, per-tier budgets | `expansion.yaml` → `expansion` |
 | chunking and input location for INGEST | `ingest.yaml` |
+| which private company names HYBRID may search | `hybrid.yaml` → `hybrid` |
 | known company aliases | `ontology.yaml` → `aliases` |
 
 For a one-off change, prefer a CLI flag (`--max-tier`, `--max-documents`, `--seed`,

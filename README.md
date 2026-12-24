@@ -54,6 +54,7 @@ On a GPU server, `./scripts/server_run.sh smoke` does all of this in one command
 |---|---|---|
 | **Smoke check** | `python -m schain expand --config config/smoke.yaml` | verifying a setup end to end in minutes |
 | **Ingest** | `python -m schain ingest --input path/to/docs` | `.txt`, `.md` and `.pdf` files you already have |
+| **Hybrid** | `python -m schain hybrid --input path/to/docs --seed "Company"` | your documents first, then the web around them; says what the web confirmed, added or changed |
 | **Expand** | `python -m schain expand` | the main experiment: discover suppliers of the configured seeds |
 | **Deep discovery** | `python -m schain expand --config config/deep_discovery.yaml` | high-recall expansion with larger budgets |
 | **Colab** | `python -m schain expand --config config/colab_professor_expand.yaml --save` | one Colab runtime, saving to Neo4j |
@@ -66,8 +67,9 @@ Google Colab. Resume is the default: rerun the same command to continue.
 |---|---|
 | `--save` / `--no-save` | merge accepted facts into Neo4j as each document completes, or not (default: the config's `save.enabled`, off) |
 | `--restart` | clear this experiment's checkpoints and generated data, then start fresh (Neo4j is never touched) |
-| `--max-tier N` · `--max-documents N` | override depth or the per-run document ceiling (expand) |
-| `--seed NAME` | explicit seed override, repeatable (expand) |
+| `--max-tier N` · `--max-documents N` | override depth or the per-run ceiling of web documents (expand, hybrid) |
+| `--seed NAME` | explicit seed override, repeatable (expand); the company to start from (hybrid) |
+| `--allow-name NAME` · `--search-private-names` | also search one company, or every company, known only from your documents (hybrid) |
 | `--log-level DEBUG` | more detail per step |
 
 Commands that need no model:
@@ -91,6 +93,7 @@ then stops whatever it started.
 ./scripts/server_run.sh                    # EXPAND (tmux, or a SLURM batch job)
 ./scripts/server_run.sh deep               # deep-discovery profile
 ./scripts/server_run.sh ingest data/corpus # INGEST
+./scripts/server_run.sh hybrid data/corpus --seed "BMW"  # HYBRID
 ./scripts/server_status.sh                 # progress, service health, recent log
 ```
 
@@ -119,6 +122,7 @@ includes:
 ```text
 base.yaml ─┬─ ingest.yaml
            └─ expansion.yaml ─┬─ smoke.yaml
+                              ├─ hybrid.yaml
                               ├─ deep_discovery.yaml ── distributed_neon_deep_discovery.yaml
                               ├─ distributed_neon_expand.yaml
                               └─ colab_professor_expand.yaml

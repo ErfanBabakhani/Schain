@@ -5,6 +5,7 @@
 #   ./scripts/server_run.sh                 # EXPAND (the main server experiment)
 #   ./scripts/server_run.sh deep            # EXPAND with the deep-discovery profile
 #   ./scripts/server_run.sh ingest <path>   # INGEST a file or directory
+#   ./scripts/server_run.sh hybrid <path> --seed "Company"   # documents, then the web
 #
 # It prepares services and launches the existing Python CLI. It contains no pipeline
 # logic: extraction, expansion, checkpointing, resume, deduplication and Neo4j writes
@@ -32,6 +33,8 @@ Modes:
                          config/smoke.yaml (own data directory)
   ingest <path>          process documents already in hand
                          config/ingest.yaml
+  hybrid <path>          read your documents, then search the web around them;
+                         needs --seed. config/hybrid.yaml
 
 Options:
   --smoke-test           tiny run against the real services, then stop.
@@ -44,7 +47,8 @@ Options:
   --restart              clear checkpoint state and generated data first (destructive
                          to intermediate data; Neo4j content is left alone)
   --config <file>        override the config file for the chosen mode
-  --input <path>         input for ingest (same as the positional argument)
+  --input <path>         input for ingest and hybrid (same as the positional argument)
+  --seed <name>          company to start from, repeatable (expand, hybrid)
   --foreground           do not use tmux, even if it is available
   --dry-run              print the plan and the exact commands, change nothing
   -h, --help             show this help
@@ -59,11 +63,12 @@ USAGE
 
 # --- arguments ---------------------------------------------------------------------
 
-MODE="expand"     # the CLI mode: python -m schain expand|ingest
+MODE="expand"     # the CLI mode: python -m schain expand|ingest|hybrid
 DEEP=0
 # Parsing shifts positional arguments; preserve exact argv for tmux / SLURM children.
 ORIGINAL_ARGS=("$@")
 INPUT=""
+SEED_ARGS=()
 CONFIG_FILE=""
 SMOKE=0
 SAVE=""           # "", 1 (--save) or 0 (--no-save); empty defers to the config
@@ -73,14 +78,14 @@ DRY_RUN=0
 
 select_mode() {
     case "$1" in
-        expand|ingest) MODE="$1" ;;
+        expand|ingest|hybrid) MODE="$1" ;;
         deep)          MODE="expand"; DEEP=1 ;;
         smoke)         MODE="expand"; SMOKE=1; FOREGROUND=1 ;;
     esac
 }
 
 case "${1:-}" in
-    expand|ingest|deep|smoke) select_mode "$1"; shift ;;
+    expand|ingest|hybrid|deep|smoke) select_mode "$1"; shift ;;
 esac
 
 while [ $# -gt 0 ]; do
@@ -93,9 +98,10 @@ while [ $# -gt 0 ]; do
         --dry-run)    DRY_RUN=1; FOREGROUND=1; shift ;;
         --config)     CONFIG_FILE="${2:-}"; shift 2 ;;
         --input)      INPUT="${2:-}"; shift 2 ;;
+        --seed)       SEED_ARGS+=(--seed "${2:?--seed needs a company name}"); shift 2 ;;
         -h|--help)    usage; exit 0 ;;
         -*)           die "unknown option $1 (see --help)" ;;
-        expand|ingest|deep|smoke)
+        expand|ingest|hybrid|deep|smoke)
             # A bare mode word is the mode wherever it appears, not an input path.
             if [ -z "$INPUT" ]; then select_mode "$1"; else die "unexpected argument $1"; fi
             shift ;;
@@ -108,6 +114,8 @@ done
 if [ -z "$CONFIG_FILE" ]; then
     if [ "$MODE" = "ingest" ]; then
         CONFIG_FILE="config/ingest.yaml"
+    elif [ "$MODE" = "hybrid" ]; then
+        CONFIG_FILE="config/hybrid.yaml"
     elif [ "$SMOKE" -eq 1 ]; then
         CONFIG_FILE="config/smoke.yaml"
     elif [ "$DEEP" -eq 1 ]; then
@@ -557,7 +565,11 @@ SCHAIN_CMD=("$VENV_PY" -m schain "$MODE" --config "$CONFIG_FILE")
 if [ "$MODE" = "ingest" ]; then
     [ "$SMOKE" -eq 1 ] && [ -z "$INPUT" ] && INPUT="$SMOKE_INPUT"
     [ -n "$INPUT" ] && SCHAIN_CMD+=(--input "$INPUT")
-elif [ "$SMOKE" -eq 1 ]; then
+else
+    [ "$MODE" = "hybrid" ] && [ -n "$INPUT" ] && SCHAIN_CMD+=(--input "$INPUT")
+    [ "${#SEED_ARGS[@]}" -gt 0 ] && SCHAIN_CMD+=("${SEED_ARGS[@]}")
+fi
+if [ "$MODE" != "ingest" ] && [ "$SMOKE" -eq 1 ]; then
     # Smallest useful real run: one tier, a few documents, normal pipeline code.
     SCHAIN_CMD+=(--max-tier "${SCHAIN_SMOKE_MAX_TIER:-1}"
                  --max-documents "${SCHAIN_SMOKE_MAX_DOCUMENTS:-3}")

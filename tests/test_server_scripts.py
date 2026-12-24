@@ -125,6 +125,12 @@ def test_smoke_test_limits_the_expansion():
     assert "(smoke test)" in output
 
 
+def test_hybrid_passes_its_input_and_seeds():
+    output = plan("hybrid", "data/corpus", "--seed", "BMW", "--seed", "Tesla")
+    assert ("-m schain hybrid --config config/hybrid.yaml --input data/corpus "
+            "--seed BMW --seed Tesla") in output
+
+
 def test_smoke_test_ingest_uses_a_small_default_document():
     assert "--input docs/SupplyChain_KG_V1_Architecture_Brief_Final.pdf" in plan(
         "ingest", "--smoke-test"

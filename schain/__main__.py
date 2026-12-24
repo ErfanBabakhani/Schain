@@ -26,6 +26,7 @@ from .config import (
 )
 from .durable import DurableCheckpointManager
 from .expansion.loop import run_expand
+from .hybrid import run_hybrid, validate_hybrid
 from .ingest import run_ingest
 from .llm.provider import build_judge_llm, build_llm
 from .ontology import load_ontology
@@ -70,16 +71,33 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--checkpoint-store", type=Path, default=None)
         sub.add_argument("--force-checkpoint-unlock", action="store_true")
 
+    def add_expansion_overrides(sub: argparse.ArgumentParser) -> None:
+        sub.add_argument("--max-tier", type=int, default=None, help="override expansion.max_tier")
+        sub.add_argument(
+            "--max-documents", type=int, default=None, help="stop after this many documents"
+        )
+        seed_override = sub.add_mutually_exclusive_group()
+        seed_override.add_argument(
+            "--seeds",
+            type=str,
+            default=None,
+            help=(
+                "explicit comma-separated seed override (otherwise seeds come from "
+                "the config file and are never replaced)"
+            ),
+        )
+        seed_override.add_argument(
+            "--seed", action="append", default=None,
+            help="repeat for each explicit seed; preserves names containing commas",
+        )
+
     ingest = subparsers.add_parser("ingest", help="process documents already in hand")
     add_common(ingest, "config/ingest.yaml")
     ingest.add_argument("--input", type=Path, default=None, help="file or directory")
 
     expand = subparsers.add_parser("expand", help="discover suppliers from seed companies")
     add_common(expand, "config/expansion.yaml")
-    expand.add_argument("--max-tier", type=int, default=None, help="override expansion.max_tier")
-    expand.add_argument(
-        "--max-documents", type=int, default=None, help="stop after this many documents"
-    )
+    add_expansion_overrides(expand)
     expand.add_argument(
         "--tasks-this-session", type=int, default=None,
         help=("distributed mode: stop after this many company tasks "
@@ -89,19 +107,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--worker-id", default=None,
         help="distributed mode: optional observable worker id (normally generated)",
     )
-    seed_override = expand.add_mutually_exclusive_group()
-    seed_override.add_argument(
-        "--seeds",
-        type=str,
-        default=None,
-        help=(
-            "explicit comma-separated seed override (otherwise seeds come from "
-            "config/expansion.yaml and are never replaced)"
-        ),
+
+    hybrid = subparsers.add_parser(
+        "hybrid", help="read your documents, then search the web around them",
     )
-    seed_override.add_argument(
-        "--seed", action="append", default=None,
-        help="repeat for each explicit seed; preserves names containing commas",
+    add_common(hybrid, "config/hybrid.yaml")
+    hybrid.add_argument("--input", type=Path, default=None, help="file or directory")
+    add_expansion_overrides(hybrid)
+    names = hybrid.add_mutually_exclusive_group()
+    names.add_argument(
+        "--allow-name", action="append", default=None, metavar="NAME",
+        help="also search this company, known only from the documents; repeatable",
+    )
+    names.add_argument(
+        "--search-private-names", action="store_true",
+        help="search every company in the documents; sends their names to the search providers",
     )
 
     validate = subparsers.add_parser(
@@ -252,7 +272,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.checkpoint_store is not None:
         config.setdefault("checkpoint_store", {})["directory"] = str(args.checkpoint_store)
         config["checkpoint_store"]["enabled"] = True
-    if args.mode == "expand":
+    if args.mode == "hybrid":
+        if args.allow_name:
+            allowed = config.setdefault("hybrid", {}).get("allowed_names") or []
+            config["hybrid"]["allowed_names"] = [*allowed, *args.allow_name]
+        if args.search_private_names:
+            config.setdefault("hybrid", {})["search_private_names"] = True
+    if args.mode in ("expand", "hybrid"):
         if args.max_tier is not None:
             config.setdefault("expansion", {})["max_tier"] = args.max_tier
         if args.max_documents is not None:
@@ -271,6 +297,14 @@ def main(argv: Optional[list[str]] = None) -> int:
                 )
         log_effective_expansion_config(config)
         validate_expansion_config(config)
+    if args.mode == "hybrid":
+        try:
+            if str((config.get("state") or {}).get("backend", "sqlite")).casefold() == "postgres":
+                raise ValueError("hybrid runs on the local checkpoint, not on PostgreSQL")
+            validate_hybrid(config, args.input)
+        except (ValueError, OSError) as error:
+            logger.error("%s", error)
+            return 2
 
     if postgres_expand:
         if args.restart:
@@ -335,6 +369,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             driver = open_driver(config)
         if args.mode == "ingest":
             summary = run_ingest(
+                config, connection, llm, ontology, driver, args.input,
+                checkpoint_manager=checkpoint_manager, judge_llm=judge_llm,
+            )
+        elif args.mode == "hybrid":
+            summary = run_hybrid(
                 config, connection, llm, ontology, driver, args.input,
                 checkpoint_manager=checkpoint_manager, judge_llm=judge_llm,
             )

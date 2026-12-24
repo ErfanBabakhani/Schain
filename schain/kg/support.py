@@ -34,10 +34,20 @@ EDGE_SUPPORT_COLUMNS = [
     "direction_explicit",
     "frontier_reason", "frontier_rejection_reason",
     "has_supporting_conflict",
+    "evidence_origin",
     "updated_at",
     # State of a supply relation on the as-of date; empty for other relations.
     *STATE_COLUMNS,
 ]
+
+
+def evidence_origin(rows: list[dict[str, Any]]) -> Optional[str]:
+    """Where the evidence of one relation came from: the user's documents, the web, or both."""
+    sources = {row.get("content_source") for row in rows}
+    from_files, from_web = "file" in sources, bool(sources & {"full_text", "title_snippet"})
+    if from_files and from_web:
+        return "both"
+    return "documents" if from_files else "web" if from_web else None
 
 
 def edge_key(subject_id: str, relation: str, object_id: str) -> str:
@@ -362,6 +372,7 @@ def aggregate_edge_support(
                 "frontier_reason": frontier_reason,
                 "frontier_rejection_reason": rejection,
                 "has_supporting_conflict": key in contradicting_edge_keys,
+                "evidence_origin": evidence_origin(group_rows),
                 "updated_at": _utcnow(),
                 **state,
             }
