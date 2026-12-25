@@ -46,7 +46,8 @@ one once, with every sentence that proves it.
 - "Alpha supplied Beta from 2015 to 2021" is `ended` with the date 2021.
 - "Alpha supplied Beta in 2020" is `past_only`.
 - A signed contract is `planned_start` until the text says that deliveries began. If the text
-  says that supply already runs, a new contract with the same partner is `renewed`.
+  says that supply already runs, a new contract with the same partner is `renewed`. A contract
+  for another product or plant, with deliveries that have not begun, is a `planned_start` of its own.
 - A plan that both companies deny stays in the list with `"change": "denied"`, and the state is
   `contested`.
 - A paused or reduced supply is not an end. Label it `active` and add `"change": "paused"` or
@@ -54,7 +55,8 @@ one once, with every sentence that proves it.
 
 **Date.** When the event happened, as precisely as the text says and not more: `2026-03-01`,
 `2026-03`, `2026`. A year is never turned into 1 January. "Next month" is counted from the
-publication day. Without a date the field is left out.
+publication day. For a `planned_start` it is the day on which supply is to begin, or the day of
+the agreement if the text gives only that. Without a date the field is left out.
 
 **Scope.** `whole`: the whole business between the two. `part`: one product, plant or model.
 `unknown`: the text leaves it open. Only for ends and planned ends. When "the supply agreement"
@@ -62,7 +64,7 @@ between two companies ends and the text mentions no other business between them,
 when it ends one of several contracts or orders, `part`.
 
 **Product.** `product`: what is supplied, in the shortest words of the sentence that still say
-which product it is: "cathode material" for "high-nickel cathode material", but "copper foil" and
+which product it is: "seat frame" for "lightweight seat frame", but "copper foil" and
 not "foil". If two sentences about one event word it differently, both forms are given as a list.
 Left out if no sentence says it; then a product that a run gives is neither right nor wrong. A
 run may give more words than the label, but not fewer: "steel" is not "stainless steel".

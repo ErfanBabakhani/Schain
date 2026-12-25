@@ -2199,6 +2199,7 @@
      "events": [
       {
        "status": "planned_start",
+       "date": "2025",
        "evidence": [
         "This year it also secured new long-term contracts with Nissan and US EV startup Slate."
        ]
@@ -2212,6 +2213,7 @@
      "events": [
       {
        "status": "planned_start",
+       "date": "2025",
        "evidence": [
         "This year it also secured new long-term contracts with Nissan and US EV startup Slate."
        ]
@@ -2225,6 +2227,7 @@
      "events": [
       {
        "status": "planned_start",
+       "date": "2025-09",
        "product": "lithium iron phosphate cells",
        "evidence": [
         "In September, SK On received its first major US ESS order from Flatiron Energy Development to supply lithium iron phosphate cells."
@@ -2786,6 +2789,14 @@
      "customer": "bmw",
      "state": "planned",
      "events": [
+      {
+       "status": "planned_start",
+       "date": "2020",
+       "product": "battery cells",
+       "evidence": [
+        "German media Handelsblatt and manager magazin reported that the Swedish lithium-ion battery maker couldn’t deliver on time on a long-term supply contract for battery cells agreed with BMW in 2020."
+       ]
+      },
       {
        "status": "ended",
        "date": "2024-06-20",
