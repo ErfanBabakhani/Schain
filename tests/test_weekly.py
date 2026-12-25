@@ -198,6 +198,31 @@ def test_a_list_that_could_not_be_read_proves_nothing(config, db, ontology, docs
     assert [row["supplier"] for row in changes["missing_from_lists"]] == ["Alpha Ltd"]
 
 
+def test_a_supplier_that_comes_back_to_a_list_is_confirmed_again(config, db, ontology, docs):
+    """The third list is equal to the first one, but what it says on its day is new."""
+    states = []
+    for day, names in (("2026-12-03", ("Alpha Ltd", "Gamma Ltd")), ("2026-12-10", ("Gamma Ltd",)),
+                       ("2026-12-17", ("Alpha Ltd", "Gamma Ltd")), ("2026-12-17", ("Alpha Ltd", "Gamma Ltd")),
+                       ("2026-12-24", ("Alpha Ltd", "Gamma Ltd"))):
+        supplier_list(docs, *names)
+        _, changes, _ = week(config, db, ontology, day, docs)
+        row = alpha(config)
+        states.append((row.supply_state, row.last_confirmed, len(changes["missing_from_lists"])))
+    assert states == [("active", "2026-12-03", 0), ("uncertain", "2026-12-03", 1),
+                      ("active", "2026-12-17", 0), ("active", "2026-12-17", 0), ("active", "2026-12-17", 0)]
+
+
+def test_a_row_without_a_name_makes_a_list_incomplete(config, db, ontology, docs):
+    """The name that is missing may be the one that could not be read."""
+    supplier_list(docs, "Alpha Ltd", "Gamma Ltd")
+    week(config, db, ontology, "2026-12-03", docs)
+    supplier_list(docs, "", "Gamma Ltd")
+    _, changes, _ = week(config, db, ontology, "2026-12-10", docs)
+    [gone] = changes["missing_from_lists"]
+    assert (gone["supplier"], gone["list_is_complete"]) == ("Alpha Ltd", False) and gone["rows_without_a_name"]
+    assert alpha(config).supply_state == "active"
+
+
 @pytest.mark.parametrize("complete, expected", [(False, "active"), (True, "uncertain")])
 def test_a_name_missing_from_a_list_is_not_an_ending(config, db, ontology, docs, complete, expected):
     path = docs / "list.csv"
@@ -387,6 +412,17 @@ def test_a_real_stop_replaces_the_announced_one_in_every_rule():
         assert not RULES[name](undated, date(2025, 6, 1)), name
 
 
+def test_a_withdrawn_end_is_known_to_every_rule():
+    rows = [claim("active", "2025-01-01"), claim(
+        "planned_end", "2025-01-03", event_start="2025-03-01", event_end="2025-03-01"), claim("renewed", "2025-02-01")]
+    for name in ("latest report wins", "Graphiti-inspired", "ATOM-inspired", "SChain"):
+        assert RULES[name](rows, date(2025, 4, 1)), name
+        assert not RULES[name](rows[:2], date(2025, 4, 1)), name
+        # An agreement that starts after the end does not withdraw it.
+    later = [*rows[:2], claim("renewed", "2025-02-01", event_start="2026-01-01", event_end="2026-01-01")]
+    assert not RULES["Graphiti-inspired"](later, date(2025, 4, 1))
+
+
 def test_a_misread_report_keeps_its_own_text():
     world = World(relations=60, weeks=52, confusion=(("active", "ended", 1.0),))
     claims = [c for item in make_world(world, 0) for c in item.claims if c["said"] == "active"]
@@ -403,6 +439,11 @@ def test_the_world_is_repeatable_and_its_truth_is_consistent():
             assert end < start
         assert [c["published_at"] for c in item.claims] == sorted(c["published_at"] for c in item.claims)
     assert "stopped supplying" in write_report(claim("ended", "2025-03-01"), "A", "B")
+    # One pair of companies has one history, as in the graph.
+    for seed in range(5):
+        shared = make_world(World(weeks=10, shared=.9), seed)
+        assert len({(item.supplier, item.customer) for item in shared}) == len(shared) == 200
+        assert len({item.supplier for item in shared}) < 150
 
 
 def test_the_texts_stand_in_the_week_they_were_out(tmp_path):

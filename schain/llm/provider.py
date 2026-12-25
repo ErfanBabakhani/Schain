@@ -69,6 +69,11 @@ class MeasuredLLM:
         counts[stage] = counts.get(stage, 0) + 1
         return stage, time.monotonic()
 
+    def _failed(self, stage: str) -> None:
+        """Some callers go on without an answer; only this count shows that one is missing."""
+        counts = self.metrics.setdefault("llm_calls_failed_by_stage", {})
+        counts[stage] = counts.get(stage, 0) + 1
+
     def _finish(self, stage: str, started: float) -> None:
         times = self.metrics.setdefault("llm_seconds_by_stage", {})
         times[stage] = round(times.get(stage, 0.0) + time.monotonic() - started, 4)
@@ -112,6 +117,7 @@ class MeasuredLLM:
                 )
             return response
         except Exception as error:
+            self._failed(stage)
             if audit_started is not None:
                 self.audit.llm_finished(
                     stage=stage,
@@ -142,6 +148,7 @@ class MeasuredLLM:
                 )
             return response
         except Exception as error:
+            self._failed(stage)
             if audit_started is not None:
                 self.audit.llm_finished(
                     stage=stage,

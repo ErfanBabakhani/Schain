@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator, Optional
 
 from schain.documents import load_document
-from schain.validation.labelled import load_labels
+from schain.validation.labelled import load_labels, products
 
 ROOT = Path(__file__).resolve().parents[1]
 _LEGAL = re.compile(r"(?:,?\s+(?:Co|Corp|Inc|Ltd|Limited|Company|Corporation|GmbH|ASA)\.?)+$")
@@ -48,63 +48,101 @@ def _short(word: str, used: set[str]) -> str:
     raise ValueError(f"no abbreviation left for {word}")
 
 
-def replacements(entities: dict[str, dict[str, Any]], taken: str) -> dict[str, str]:
+def _holds(name: str, part: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(part)}(?!\w)", name) is not None
+
+
+def replacements(
+    entities: dict[str, dict[str, Any]], taken: str, local: Optional[dict[str, set[str]]] = None,
+) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
     """Old name -> invented name. The forms of one name keep their relation: "Talon Metals" and
-    "Talon" become "Velamond Metals" and "Velamond"."""
+    "Talon" become "Velamond Metals" and "Velamond".
+
+    ``local`` are short names that mean this company in some documents only. "Volvo" is the car
+    maker in one text and the truck maker in another, so "Volvo Cars" and "Volvo Group" get
+    different words, and the second table says for each company what its short name becomes."""
     fresh, used, table = invented_names(taken), set(), {}
-    for entity in entities.values():
-        names = [entity["name"], *(entity.get("aliases") or [])]
-        stems = sorted({_LEGAL.sub("", name) for name in names}, key=lambda name: (len(name), name))
-        word = next(fresh)
-        spelled = False
+    short_names: dict[str, dict[str, str]] = {}
+
+    def invent(stem: str, word: str) -> str:
+        return _short(word, used) if len(stem) <= 5 and stem.upper() == stem else word
+
+    for key, entity in entities.items():
+        names, short = [entity["name"], *(entity.get("aliases") or [])], (local or {}).get(key, set())
+        stems = sorted({_LEGAL.sub("", name) for name in [*names, *short]}, key=lambda name: (len(name), name))
+        word, mine, spelled = next(fresh), {}, False
         for stem in stems:
-            if any(re.search(rf"(?<!\w){re.escape(old)}(?!\w)", stem) for old in table):
-                continue        # a longer form of a name that is replaced already
-            if len(stem) <= 5 and stem.upper() == stem:
-                table[stem] = _short(word, used)
-            else:
+            if inner := next((old for old in mine if _holds(stem, old)), None):
+                # A longer form. It is replaced through its short form, unless that is a local one.
+                if inner in short:
+                    table[stem] = re.sub(rf"(?<!\w){re.escape(inner)}(?!\w)", mine[inner], stem)
+                continue
+            if any(_holds(stem, old) for old in table):
+                continue        # it contains the name of another company
+            mine[stem] = invent(stem, word)
+            if mine[stem] == word:
                 # A second, unlike name of the same company ("Sunwoda" and "Xinwangda").
-                table[stem], spelled = (next(fresh) if spelled else word), True
-    return table
+                mine[stem], spelled = (next(fresh) if spelled else word), True
+            if stem not in short:
+                table[stem] = mine[stem]
+        short_names[key] = {stem: mine[stem] for stem in short}
+    # A short name may also stand where the labels say nothing about it.
+    for name in sorted({name for names in short_names.values() for name in names}):
+        short_names.setdefault("", {})[name] = invent(name, next(fresh))
+    return table, short_names
 
 
 def replacer(table: dict[str, str]) -> Callable[[Any], str]:
     forms = {**{old.upper(): new.upper() for old, new in table.items() if len(old) > 3}, **table}
     pattern = re.compile(r"(?<![\w&])(?:" + "|".join(
-        re.escape(old) for old in sorted(forms, key=lambda name: (-len(name), name))) + r")(?![\w&])")
-    return lambda text: pattern.sub(lambda match: forms[match[0]], str(text or ""))
+        re.escape(old) for old in sorted(forms, key=lambda name: (-len(name), name))) + r")(?![\w&])", re.I)
+    # "Ssangyong" for "SsangYong"; a short or a lower-case word may be an ordinary one.
+    loose = {old.casefold(): new for old, new in table.items() if len(old) > 4}
+
+    def new_name(match: re.Match[str]) -> str:
+        found = match[0]
+        return forms.get(found) or (loose.get(found.casefold()) if found[0].isupper() else None) or found
+    return lambda text: pattern.sub(new_name, str(text or ""))
 
 
-def rename(labels: dict[str, Any], texts: dict[str, str]) -> tuple[dict[str, Any], dict[str, str], dict[str, str]]:
-    """New labels, new texts by label, and the table of names."""
+def rename(
+    labels: dict[str, Any], texts: dict[str, str],
+) -> tuple[dict[str, Any], dict[str, str], dict[str, dict[str, str]]]:
+    """New labels, new texts by label, and the table of names of each text."""
     everything = "\n".join(texts.values()) + json.dumps(labels, ensure_ascii=False)
-    table = replacements(labels["entities"], everything)
-    change = replacer(table)
-
-    def walk(value: Any) -> Any:
-        if isinstance(value, dict):
-            return {key: walk(item) for key, item in value.items()}
-        return [walk(item) for item in value] if isinstance(value, list) else (
-            change(value) if isinstance(value, str) else value)
+    known = {name for entity in labels["entities"].values()
+             for name in [entity["name"], *(entity.get("aliases") or [])]}
+    local: dict[str, set[str]] = {}
+    for document in labels["documents"]:
+        for name, key in (document.get("names") or {}).items():
+            if name not in known:
+                local.setdefault(key, set()).add(name)
+    table, short_names = replacements(labels["entities"], everything, local)
+    change, tables = replacer(table), {}
+    for document in labels["documents"]:
+        meant = {name: short_names[key][name] for name, key in (document.get("names") or {}).items()
+                 if name in short_names[key]}
+        tables[document["label"]] = {**table, **short_names.get("", {}), **meant}
 
     entities = {}
     for key, entity in labels["entities"].items():
         names = list(dict.fromkeys(change(name) for name in [entity["name"], *(entity.get("aliases") or [])]))
         entities[key] = {"name": names[0], "aliases": names[1:]}
-    documents = []
+    documents, renamed = [], {}
     for document in labels["documents"]:
+        here = replacer(tables[document["label"]])
+        renamed[document["label"]] = here(texts[document["label"]])
         new = {key: value for key, value in document.items() if key not in ("url", "text_sha256")}
-        new["title"] = change(document.get("title"))
+        new["title"] = here(document.get("title"))
         new["relations"] = [{**relation, "events": [
-            {**event, "evidence": walk(event.get("evidence") or []),
-             **({"product": change(event["product"])} if event.get("product") else {})}
+            {**event, "evidence": [here(sentence) for sentence in event.get("evidence") or []],
+             **({"product": [here(name) for name in products(event)]} if event.get("product") else {})}
             for event in relation.get("events") or []]} for relation in document.get("relations") or []]
         if document.get("names"):
-            new["names"] = walk(document["names"])
+            new["names"] = {here(name): key for name, key in document["names"].items()}
         documents.append(new)
     return ({**labels, "entities": entities, "documents": documents,
-             "note": "Invented company names, made by scripts/rename_texts.py."},
-            {label: change(text) for label, text in texts.items()}, table)
+             "note": "Invented company names, made by scripts/rename_texts.py."}, renamed, tables)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -117,7 +155,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     labels = load_labels(args.labels)
     texts = {document["label"]: (args.texts / f"{document['label']}.txt").read_text(encoding="utf-8")
              for document in labels["documents"]}
-    labels, texts, table = rename(labels, texts)
+    labels, texts, tables = rename(labels, texts)
     folder = args.output / "texts"
     folder.mkdir(parents=True, exist_ok=True)
     lost = 0
@@ -133,10 +171,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         raise SystemExit(f"{lost} evidence sentence(s) are not in the new texts; nothing was written for them")
     (args.output / "labels.json").write_text(
         json.dumps(labels, indent=1, ensure_ascii=False), encoding="utf-8")
-    (args.output / "names.json").write_text(json.dumps(table, indent=1, ensure_ascii=False), encoding="utf-8")
-    left = sum(bool(re.search(rf"(?<!\w){re.escape(old)}(?!\w)", text, re.I))
-               for old in table if len(old) > 3 for text in texts.values())
-    print(f"{len(table)} names replaced in {len(texts)} texts; {left} place(s) where an old name is left")
+    (args.output / "names.json").write_text(json.dumps(tables, indent=1, ensure_ascii=False), encoding="utf-8")
+    left = [f"{label}: {old}" for label, table in tables.items() for old in table
+            if re.search(rf"(?<![\w&]){re.escape(old)}(?![\w&])", texts[label], re.I if len(old) > 3 else 0)]
+    print(f"names replaced in {len(texts)} texts; {len(left)} place(s) where an old name is left")
+    for place in left:
+        print(f"  {place}")
     load_labels(args.output / "labels.json")
     return 0
 

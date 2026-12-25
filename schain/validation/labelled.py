@@ -15,6 +15,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
+from scipy.optimize import linear_sum_assignment
+
 from ..kg.products import CHANGES, _words
 from ..kg.temporal import SUPPLY_STATES, SUPPLY_STATUSES, parse_event_date, text_of
 from ..names import normalization_key
@@ -34,6 +36,12 @@ def _label_period(text: Any) -> Optional[tuple[date, date]]:
         year, number = int(month[1]), int(month[2])
         return date(year, number, 1), date(year, number, calendar.monthrange(year, number)[1])
     return parse_event_date(text)
+
+
+def products(event: dict[str, Any]) -> list[str]:
+    """The labelled product. Sentences about one event may word it differently, then it is a list."""
+    named = event.get("product") or []
+    return [named] if isinstance(named, str) else list(named)
 
 
 def load_labels(source: Any) -> dict[str, Any]:
@@ -82,6 +90,9 @@ def load_labels(source: Any) -> dict[str, Any]:
                     problems.append(f"{where}: unknown scope {event.get('scope')!r}")
                 if event.get("date") and _label_period(event["date"]) is None:
                     problems.append(f"{where}: unreadable date {event['date']!r}")
+                problems += [f"{where}: the product {name!r} is in none of the sentences"
+                             for name in products(event) if not any(
+                                 _words(name) <= _words(quote) for quote in event.get("evidence") or [])]
                 if not event.get("evidence"):
                     problems.append(f"{where}: an event without evidence")
                 text = document.get("text")
@@ -120,31 +131,35 @@ def _same_period(gold: dict[str, Any], fact: dict[str, Any]) -> Optional[bool]:
 def _pair_events(
     wanted: list[dict[str, Any]], found: list[dict[str, Any]],
 ) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-    """One found event for each labelled one: same status first, then same sentence and date.
+    """One found event for each labelled one: as many right statuses as possible, then as many
+    shared sentences, then as many dates that agree.
 
-    Two events are compared only if they can be the same one: they share a sentence, or they
-    have one status and no two different dates. The end of another contract is another event.
+    Two events are compared only if they can be shown to be the same one: they share a
+    sentence, or they have one status and dates that agree. A label lists every sentence that
+    proves it, so "it ended", read in another sentence, may be the end of another contract.
     """
-    options = []
-    for i, gold in enumerate(wanted):
-        for j, fact in enumerate(found):
+    found = sorted(found, key=lambda fact: (*_identity(fact), text_of(fact.get("evidence"))))
+    # Each count outweighs all counts after it.
+    step = min(len(wanted), len(found)) + 1
+    weights = []
+    for gold in wanted:
+        row = []
+        for fact in found:
             status = gold["status"] == fact.get("supply_status")
             sentence = any(_overlap(quote, fact.get("evidence")) for quote in gold["evidence"])
-            dates = _same_period(gold, fact)
-            if sentence or (status and dates is not False):
-                options.append(((status, sentence, bool(dates)), -i, -j))
-    pairs, used_gold, used_fact = [], set(), set()
-    for _, i, j in sorted(options, reverse=True):
-        if i not in used_gold and j not in used_fact:
-            used_gold.add(i)
-            used_fact.add(j)
-            pairs.append((wanted[-i], found[-j]))
-    return pairs
+            dates = _same_period(gold, fact) is True
+            row.append(status * step ** 2 + sentence * step + dates if sentence or (status and dates) else 0)
+        weights.append(row)
+    if not found:
+        return []
+    return [(wanted[i], found[j]) for i, j in zip(*linear_sum_assignment(weights, maximize=True))
+            if weights[i][j]]
 
 
 def _identity(fact: dict[str, Any]) -> tuple:
+    """Two sentences about one event are one event; what differs here makes it another one."""
     return tuple(text_of(fact.get(field)) for field in (
-        "supply_status", "event_start", "supplied_item", "judged_scope"))
+        "supply_status", "event_start", "event_end", "supplied_item", "judged_scope", "change"))
 
 
 def _fact_period(fact: dict[str, Any]) -> Optional[tuple[date, date]]:
@@ -168,20 +183,30 @@ def _b_cubed(names: dict[str, tuple[str, str]]) -> dict[str, Any]:
     return {"names": len(names), "precision": precision / len(names), "recall": recall / len(names)}
 
 
-def _count(document: dict[str, Any], facts: list[dict[str, Any]], labels: dict[str, Any]) -> dict[str, Any]:
-    """Everything one document adds to the totals."""
-    # A short name can mean another company in one document: "Volvo" is a car maker or a truck maker.
+def _names_in(document: dict[str, Any], labels: dict[str, Any]) -> Callable[[dict[str, Any], str], Optional[str]]:
+    """Which labelled company a side of a fact of this document is.
+
+    A short name can mean another company in one document: "Volvo" is a car maker or a truck maker.
+    """
     owner = {**labels["_owner"], **{
         normalization_key(name): key for name, key in (document.get("names") or {}).items()}}
+    return lambda fact, side: next((owner[key] for name in (fact.get(f"{side}_mention"), fact.get(f"{side}_name"))
+                                    if (key := normalization_key(text_of(name))) in owner), None)
+
+
+def _count(document: dict[str, Any], facts: list[dict[str, Any]], labels: dict[str, Any]) -> dict[str, Any]:
+    """Everything one document adds to the totals."""
+    company = _names_in(document, labels)
     counts: Counter = Counter()
     names, open_points = {}, []
 
     def entity(fact: dict[str, Any], side: str) -> str:
-        for name in (fact.get(f"{side}_mention"), fact.get(f"{side}_name")):
-            if gold := owner.get(normalization_key(text_of(name))):
-                names[f"{text_of(name)}|{gold}"] = (str(fact.get(f"{side}_id")), gold)
-                return gold
-        return f"?{text_of(fact.get(f'{side}_name'))}"
+        gold = company(fact, side)
+        if gold is None:
+            return f"?{text_of(fact.get(f'{side}_name'))}"
+        name = text_of(fact.get(f"{side}_mention")) or text_of(fact.get(f"{side}_name"))
+        names[f"{name}|{gold}"] = (str(fact.get(f"{side}_id")), gold)
+        return gold
 
     found: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for fact in facts:
@@ -201,11 +226,14 @@ def _count(document: dict[str, Any], facts: list[dict[str, Any]], labels: dict[s
                             "evidence": found[pair][0].get("evidence")})
     for pair in set(wanted) - matched:
         open_points.append({"doc_id": document["doc_id"], "kind": "missed relation", "pair": list(pair)})
-        for event in wanted[pair]["events"]:
-            counts[f"status:{event['status']}:wanted"] += 1
+    for row in wanted.values():
+        for event in row["events"]:
+            _count_one(counts, "wanted", event["status"], " ".join(products(event)), event.get("change"))
+            counts["scopes_wanted"] += bool(event["status"] in _ENDINGS and event.get("scope"))
+            counts["dates_wanted"] += bool(event.get("date"))
     for pair in set(found) - matched:
-        for fact in found[pair]:
-            counts[f"status:{fact.get('supply_status')}:found"] += 1
+        for fact in {_identity(fact): fact for fact in found[pair]}.values():
+            _count_one(counts, "found", fact.get("supply_status"), fact.get("supplied_item"), fact.get("change"))
     for pair in matched:
         events = wanted[pair]["events"]
         paired = _pair_events(events, found[pair])
@@ -215,10 +243,21 @@ def _count(document: dict[str, Any], facts: list[dict[str, Any]], labels: dict[s
         facts_here = matched_facts + list({
             _identity(fact): fact for fact in found[pair] if _identity(fact) not in counted}.values())
         counts["events_of_found"] += len(events)
-        for event in events:
-            counts[f"status:{event['status']}:wanted"] += 1
         for fact in facts_here:
-            counts[f"status:{fact.get('supply_status')}:found"] += 1
+            _count_one(counts, "found", fact.get("supply_status"), fact.get("supplied_item"), fact.get("change"))
+        for event, fact in paired:
+            # The sentence names no product, so one taken from elsewhere is neither right nor wrong.
+            if not event.get("product") and _words(fact.get("supplied_item")):
+                counts.update(product_found=-1, product_not_labelled=1)
+        left = [fact for fact in found[pair] if not any(fact is other for other in matched_facts)]
+        for event in events:
+            # Perhaps right, but read in a sentence that the label does not list: a person decides.
+            other = next((fact for fact in left if fact.get("supply_status") == event["status"]
+                          and _same_period(event, fact) is not False), None)
+            if other and not any(event is gold for gold, _ in paired):
+                counts["same_status_other_sentence"] += 1
+                open_points.append({"doc_id": document["doc_id"], "kind": "right status in another sentence",
+                                    "pair": list(pair), "evidence": other.get("evidence")})
         for event, fact in paired:
             same = event["status"] == fact.get("supply_status")
             counts["events_paired"] += 1
@@ -248,22 +287,33 @@ def _count(document: dict[str, Any], facts: list[dict[str, Any]], labels: dict[s
     return {"counts": counts, "names": names, "open": open_points}
 
 
+_ENDINGS = ("ended", "planned_end")
+
+
+def _count_one(counts: Counter, side: str, status: Any, product: Any, change: Any) -> None:
+    """One labelled ("wanted") or found event, whether it has a partner or not."""
+    counts[f"status:{status}:{side}"] += 1
+    counts[f"product_{side}"] += bool(_words(product))
+    counts[f"change_{side}"] += text_of(change) in CHANGES
+
+
 def _count_details(event: dict[str, Any], fact: dict[str, Any], counts: Counter) -> None:
     """Scope, product and change of an event whose status was read correctly."""
-    if event["status"] in ("ended", "planned_end") and event.get("scope"):
+    if event["status"] in _ENDINGS and event.get("scope"):
         scope = {"relation": "whole", "product": "part"}.get(
             text_of(fact.get("judged_scope")), text_of(fact.get("judged_scope")))
         counts["scopes"] += 1
         counts["scope_right"] += scope == event["scope"]
         counts["scope_too_wide"] += scope == "whole" != event["scope"]
-    if event.get("product"):
-        gold, read = _words(event["product"]), _words(fact.get("supplied_item"))
+    gold, read = [_words(name) for name in products(event)], _words(fact.get("supplied_item"))
+    if gold:
         counts["products"] += 1
-        counts["product_read"] += bool(read)
-        counts["product_right"] += bool(read) and (read <= gold or gold <= read)
-    gold, read = (value if value in CHANGES else "" for value in (
-        text_of(event.get("change")), text_of(fact.get("change"))))
-    counts.update(change_wanted=bool(gold), change_found=bool(read), change_right=bool(gold) and gold == read)
+        # As in the graph, "steel" is not "stainless steel". More words than in the label are fine.
+        right = any(name <= read for name in gold)
+        counts["product_right"] += right
+        counts["product_too_general"] += bool(read) and not right and any(read < name for name in gold)
+    change = text_of(event.get("change"))
+    counts["change_right"] += change in CHANGES and change == text_of(fact.get("change"))
 
 
 def _totals(parts: Iterable[dict[str, Any]]) -> dict[str, Any]:
@@ -275,7 +325,9 @@ def _totals(parts: Iterable[dict[str, Any]]) -> dict[str, Any]:
     per_status = {
         status: _rates(counts[f"status:{status}:right"], counts[f"status:{status}:found"],
                        counts[f"status:{status}:wanted"]) for status in SUPPLY_STATUSES}
-    present = [row["f1"] for row in per_status.values() if row["wanted"]]
+    # A status that is only found, never labelled, counts too: every one of its events is wrong.
+    present = [row["f1"] for row in per_status.values() if row["wanted"] or row["found"]]
+    all_events = [sum(row[part] for row in per_status.values()) for part in ("right", "found", "wanted")]
 
     def share(part: str, whole: str) -> Optional[float]:
         return counts[part] / counts[whole] if counts[whole] else None
@@ -285,45 +337,91 @@ def _totals(parts: Iterable[dict[str, Any]]) -> dict[str, Any]:
                       "reversed": counts["relation_reversed"],
                       "doubtful_left_out": counts["doubtful"], "doubtful_found": counts["doubtful_found"]},
         "names": _b_cubed(names),
+        # Over all labelled and all found events, also those of missed and of invented relations.
         "events": {
-            # Of all labelled events of the relations that were found. One without a partner is
-            # wrong: else a wrong status proved by another sentence would not be counted.
-            "labelled": counts["events_of_found"], "paired": counts["events_paired"],
-            "status_accuracy": share("status_right", "events_of_found"),
+            "status": _rates(*all_events),
             "macro_f1": sum(present) / len(present) if present else None, "per_status": per_status,
+            "same_status_in_another_sentence": counts["same_status_other_sentence"],
             "confusions": {key.split(":", 1)[1]: value for key, value in sorted(counts.items())
                            if key.startswith("confused:")}},
-        # Only for events whose status is right, so read them next to the status recall.
-        "details": {
-            "scope": {"compared": counts["scopes"], "accuracy": share("scope_right", "scopes"),
-                      "called_whole_by_mistake": counts["scope_too_wide"]},
-            "product": {"labelled": counts["products"], "read": share("product_read", "products"),
-                        "same": share("product_right", "products")},
-            "change": _rates(counts["change_right"], counts["change_found"], counts["change_wanted"])},
-        "evidence": {"listed_sentence": share("evidence_listed", "events_paired")},
-        "dates": {"events_with_a_date": counts["dates"], "same": share("date_same", "dates"),
-                  "agree": share("date_agrees", "dates"), "missed": counts["date_missed"],
-                  "invented": counts["date_invented"], "exact_days_compared": counts["day_pairs"],
-                  "mean_days_off": share("days_off", "day_pairs")},
+        "product": {**_rates(counts["product_right"], counts["product_found"], counts["product_wanted"]),
+                    "too_general": counts["product_too_general"],
+                    "found_but_not_labelled": counts["product_not_labelled"]},
+        "change": _rates(counts["change_right"], counts["change_found"], counts["change_wanted"]),
+        "scope": {"labelled": counts["scopes_wanted"], "recall": share("scope_right", "scopes_wanted"),
+                  "called_whole_by_mistake": counts["scope_too_wide"]},
+        "dates": {"labelled": counts["dates_wanted"], "recall": share("date_agrees", "dates_wanted"),
+                  "missed": counts["date_missed"], "invented": counts["date_invented"]},
+        # Where the mistakes come from. Each share leaves out what an earlier step missed, so a run
+        # that finds less can look better here: never choose a model by these.
+        "conditional": {
+            "events_of_found_relations": counts["events_of_found"],
+            "status_accuracy_if_relation_found": share("status_right", "events_of_found"),
+            "events_paired": counts["events_paired"],
+            "listed_sentence_if_paired": share("evidence_listed", "events_paired"),
+            "product_accuracy_if_status_right": share("product_right", "products"),
+            "scope_accuracy_if_status_right": share("scope_right", "scopes"),
+            "dates_compared": counts["dates"], "date_same_if_compared": share("date_same", "dates"),
+            "date_agrees_if_compared": share("date_agrees", "dates"),
+            "exact_days_compared": counts["day_pairs"], "mean_days_off": share("days_off", "day_pairs")},
     }
 
 
-def _states(labels: dict[str, Any], documents: list[dict[str, Any]], edges: list[dict[str, Any]]) -> dict[str, Any]:
+def _edges_by_pair(
+    labels: dict[str, Any], documents: list[dict[str, Any]], facts: dict[str, list[dict[str, Any]]],
+    edges: list[dict[str, Any]],
+) -> dict[tuple[str, str], str]:
+    """The state that the graph gives to each pair of companies, labelled or not.
+
+    A name alone does not say which company an edge means, because "Volvo" is one company in
+    one document and another in the next. So an edge is what its facts say in their documents.
+    An edge that wrongly joins two companies answers for both.
+    """
+    def ids(row: dict[str, Any]) -> tuple[str, str]:
+        return text_of(row.get("subject_id")), text_of(row.get("object_id"))
+
+    behind: dict[tuple[str, str], Counter] = defaultdict(Counter)
+    local: dict[str, set[str]] = defaultdict(set)
+    here = {document["doc_id"] for document in documents}
+    for document in documents:
+        company = _names_in(document, labels)
+        for name, key in (document.get("names") or {}).items():
+            local[normalization_key(name)].add(key)
+        for fact in facts.get(document["doc_id"], []):
+            if fact.get("relation") == "suppliesTo":
+                behind[ids(fact)][tuple(
+                    company(fact, side) or f"?{ids(fact)[number]}"
+                    for number, side in enumerate(("subject", "object")))] += 1
+    elsewhere = {ids(fact) for doc, rows in facts.items() if doc not in here for fact in rows}
+
+    def by_name(edge: dict[str, Any], side: str) -> str:
+        name = normalization_key(text_of(edge.get(f"{side}_name")))
+        meant = labels["_owner"].get(name) or (next(iter(local[name])) if len(local[name]) == 1 else None)
+        return meant or f"?{text_of(edge.get(f'{side}_name'))}"
+
+    answers: dict[tuple[str, str], list[tuple[int, str]]] = defaultdict(list)
+    for edge in edges:
+        if edge.get("relation") != "suppliesTo" or (ids(edge) not in behind and ids(edge) in elsewhere):
+            continue
+        pairs = behind.get(ids(edge)) or {(by_name(edge, "subject"), by_name(edge, "object")): 1}
+        for pair, count in pairs.items():
+            answers[pair].append((count, text_of(edge.get("supply_state"))))
+    # A company that was split into two has several edges; the one with the most facts answers.
+    return {pair: max(found)[1] for pair, found in answers.items()}
+
+
+def _states(
+    labels: dict[str, Any], documents: list[dict[str, Any]], facts: dict[str, list[dict[str, Any]]],
+    edges: list[dict[str, Any]],
+) -> dict[str, Any]:
     """The final state of each relation. An answer of "uncertain" is counted on its own.
 
     A relation that the run did not find counts as a wrong answer; the ``if_found`` numbers
-    leave it out. The state after several documents is taken from ``timelines`` in the label
+    leave it out. An invented relation that the graph calls ended lowers the ending precision. The state after several documents is taken from ``timelines`` in the label
     file. Without one it is used only if all documents give the same state, because "the
     newest document is right" would be a rule of its own.
     """
-    owner = labels["_owner"]
-    for document in documents:
-        owner = {**{normalization_key(name): key for name, key in (document.get("names") or {}).items()}, **owner}
-    found = {}
-    for edge in edges:
-        pair = tuple(owner.get(normalization_key(text_of(edge.get(f"{side}_name")))) for side in ("subject", "object"))
-        if edge.get("relation") == "suppliesTo" and all(pair):
-            found[pair] = text_of(edge.get("supply_state"))
+    found = _edges_by_pair(labels, documents, facts, edges)
     counts: Counter = Counter()
     stated: dict[tuple[str, str], set[Optional[str]]] = defaultdict(set)
     for document in documents:
@@ -344,11 +442,14 @@ def _states(labels: dict[str, Any], documents: list[dict[str, Any]], edges: list
         if state == "ended":
             counts.update(ended=1, ended_in_graph=answer is not None, ended_found=answer == "ended")
         counts["called_ended"] += answer == "ended"
+    for pair in set(found) - set(stated):
+        counts.update(invented=1, called_ended=found[pair] == "ended")
 
     def share(part: str, whole: str) -> Optional[float]:
         return counts[part] / counts[whole] if counts[whole] else None
 
     return {"relations_wanted": counts["wanted"], "relations_found": counts["found"],
+            "relations_invented": counts["invented"],
             "left_out_doubtful_or_documents_disagree": counts["unclear"],
             "accuracy": share("right", "wanted"), "accuracy_if_found": share("right", "found"),
             "coverage": share("decided", "wanted"), "accuracy_when_decided": share("decided_right", "decided"),
@@ -362,7 +463,7 @@ _HEADLINES: dict[str, Callable[[dict[str, Any]], Optional[float]]] = {
     "relation_precision": lambda result: result["relations"]["precision"],
     "relation_recall": lambda result: result["relations"]["recall"],
     "relation_f1": lambda result: result["relations"]["f1"],
-    "status_accuracy": lambda result: result["events"]["status_accuracy"],
+    "status_f1": lambda result: result["events"]["status"]["f1"],
     "status_macro_f1": lambda result: result["events"]["macro_f1"],
     "ended_precision": lambda result: result["events"]["per_status"]["ended"]["precision"],
     "ended_recall": lambda result: result["events"]["per_status"]["ended"]["recall"],
@@ -413,7 +514,7 @@ def evaluate_labels(
     }
     if edges is not None:
         rows = edges.to_dict("records") if hasattr(edges, "to_dict") else list(edges)
-        result["states"] = _states(labels, documents, rows)
+        result["states"] = _states(labels, documents, by_document, rows)
     if result["label_status"] != "checked":
         result["warning"] = "The labels are provisional. Do not report these numbers."
     return result

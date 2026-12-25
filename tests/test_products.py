@@ -65,9 +65,23 @@ def test_a_pause_holds_until_normal_supply_is_reported():
     assert state(said("2026-01-05"), said("2026-05-01", scope="part", change="paused"))[2] is None
 
 
+def test_the_change_that_began_last_counts():
+    """The pause was reported first but begins later than the reduction."""
+    rows = [{**said("2026-01-05"), "doc_id": "d0"},
+            said("2026-02-01", change="paused", doc="d1", change_date="2026-05-01"),
+            said("2026-03-01", change="reduced", doc="d2", change_date="2026-04-01")]
+    changes = [relation_state(rows, day)["change"] for day in (
+        date(2026, 3, 15), date(2026, 4, 2), date(2026, 5, 2))]
+    assert changes == [None, "reduced", "paused"]
+    # A newer report of the same kind moves the day.
+    moved = said("2026-03-10", change="paused", doc="d3", change_date="2026-04-10")
+    assert relation_state([*rows, moved], date(2026, 6, 1))["change_date"] == "2026-04-10"
+
+
 def test_names_of_one_product():
     assert _group_items(["steel", "battery cells", "the battery cell"]) == {
         "steel": "steel", "battery cells": "battery cells", "the battery cell": "battery cells"}
+    assert set(_group_items(["battery", "batteries"]).values()) == {"battery"}
     # The end of a special kind says nothing about the rest.
     rows = [said("2026-01-05", item="steel"), said("2026-05-01", "ended", "stainless steel", "product")]
     assert state(*rows) == ("active", {"steel": "active", "stainless steel": "ended"}, None)

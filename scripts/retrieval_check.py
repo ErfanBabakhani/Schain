@@ -40,6 +40,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--labels", type=Path, default=Path("examples/labels/labels.json"))
     parser.add_argument("--texts", type=Path, required=True)
+    parser.add_argument("--split", choices=("tune", "test", "all"), default="tune",
+                        help="the settings are chosen on the tune part")
     parser.add_argument("--output", type=Path, default=Path("outputs/retrieval_check.json"))
     parser.add_argument("--join", type=int, default=10, help="short texts per long document")
     parser.add_argument("--filler", type=Path, default=None, metavar="FOLDER",
@@ -52,10 +54,13 @@ def main() -> int:
     texts = {path.stem: path.read_text(encoding="utf-8") for path in sorted(args.texts.glob("*.txt"))}
     labels = json.loads(args.labels.read_text(encoding="utf-8"))
     documents = labelled_documents(labels, texts)
+    everything = documents
+    split = {row["label"]: row.get("split", "test") for row in labels["documents"]}
+    documents = [row for row in documents if args.split in ("all", split[row["name"]])]
     if not documents:
         parser.error(f"no labelled text in {args.texts}")
 
-    report = {"documents": len(documents), "joined": args.join, "repeats": args.repeats, "results": []}
+    report = {"split": args.split, "documents": len(documents), "joined": args.join, "repeats": args.repeats, "results": []}
     long = [join_documents(documents, args.join, seed) for seed in range(args.repeats)]
     print(f"{'documents':10} {'method':7} {'limit':>5} {'read':>6} {'recall':>7} {'endings missed':>15}")
     groups = {"short": [documents], "joined": long}
@@ -77,7 +82,7 @@ def main() -> int:
                       + ("  passes" if report["results"][-1]["verdict"]["may_be_tried_with_the_model"] else ""))
     atomic_write_json(args.output, report)
     if args.write and args.filler:
-        write_long(args.write, groups["buried"][0], labels)
+        write_long(args.write, bury_documents(everything, filler, 40000, 0), labels)
     return 0
 
 

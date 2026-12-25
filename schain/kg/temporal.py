@@ -571,6 +571,35 @@ def _after_ending(
     return "ended", "explicit_ending", end
 
 
+def _may_have_ended(
+    ending: _Claim, running: list[_Claim], as_of: date, undated_end_days: Optional[int],
+) -> bool:
+    """Whether an ending that may concern all or a part is due, and no supply was seen since.
+
+    Then neither "active" nor "ended" is known. Before the day of a planned end supply still runs.
+    """
+    if ending.scope != "unknown" or ending.status not in ("ended", "planned_end"):
+        return False
+    planned, day = ending.status == "planned_end", ending.ended_by
+    if planned:
+        day = ending.event[1] if ending.event else (
+            ending.published + timedelta(days=undated_end_days)
+            if ending.published and undated_end_days is not None else None)
+        if day is None or as_of <= day:
+            return False
+
+    def seen_since(claim: _Claim) -> bool:
+        if claim.open_on and day and day < claim.open_on <= as_of:
+            return True
+        if not claim.published or not ending.published:
+            return False
+        # A renewal withdraws the plan. Beside an ending, supply reported on the same day is the rest.
+        return (claim.status == "renewed" and claim.published > ending.published if planned
+                else claim.published >= ending.published)
+
+    return not any(seen_since(claim) for claim in running)
+
+
 def _open_period(
     claims, as_of: date, undated_end_days: Optional[int],
 ) -> tuple[str, str, Optional[Period]]:
@@ -605,7 +634,14 @@ def _open_period(
                    if claim.status == NOT_LISTED and claim.published), default=None)
     if missing and not any(claim.published and claim.published >= missing for claim in opened):
         return "uncertain", "missing_from_complete_list", None
-    if any(not claim.resumes_later for claim in opened):
+    running = [claim for claim in opened if not claim.resumes_later]
+    if any(_may_have_ended(claim, running, as_of, undated_end_days) for claim in claims):
+        return "uncertain", "ending_scope_unknown", None
+    if running and all(claim.status == "renewed" and claim.in_future for claim in running):
+        # An agreement can be extended before anything was delivered under it.
+        begun = any(claim.event[0] <= as_of for claim in running)
+        return ("active", "renewal_date_passed", None) if begun else ("uncertain", "renewed_from_a_later_day", None)
+    if running:
         return "active", "supply_stated", None
     partial = [claim for claim in claims if claim.status == "planned_end" and not claim.whole]
     # "Will stop supplying" says that something is supplied until then, whatever the scope.

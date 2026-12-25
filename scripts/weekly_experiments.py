@@ -29,7 +29,7 @@ WORLDS = {
 EVERY_WEEK = ", asked every week"     # the other settings are asked every fourth week
 FIELDS = {
     "macro_f1": "macro-F1", "macro_f1_by_importance": "macro-F1 by importance", "accuracy": "accuracy", "ending_recall": "not shown after an end",
-    "ending_named": "endings called ended", "false_ending_rate": "false endings", "median_delay_days": "delay (days)",
+    "ending_named": "endings called ended", "running_not_shown": "running but not shown", "median_delay_days": "delay (days)",
     "unsure_share": "not sure", "accuracy_when_sure": "accuracy when sure",
 }
 
@@ -60,9 +60,11 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--only", choices=("rules", "search"), default=None)
     parser.add_argument("--texts", type=Path, default=None, metavar="FOLDER")
+    parser.add_argument("--seed", type=int, default=0,
+                        help="which made-up world --texts writes; the final test needs another one")
     args = parser.parse_args()
     if args.texts:
-        count = write_texts(World(relations=40, weeks=26, end_rate=0.015), 0, args.texts)
+        count = write_texts(World(relations=40, weeks=26, end_rate=0.015), args.seed, args.texts)
         print(f"{count} texts and truth.json in {args.texts}")
         return 0
 

@@ -24,7 +24,15 @@ from schain.kg.support import aggregate_edge_support
     ("ACME makes brakes and will start producing motors in 2027.", "motors", "planned_start"),
     ("ACME ended the year with record sales of seats.", "seats", "active"),
     ("ACME, whose strike ended in May, makes brakes.", "brakes", "active"),
-    ("ACME makes seats.", "bumpers", "active")])
+    ("ACME makes seats.", "bumpers", "active"),
+    ("ACME does not make batteries.", "batteries", "uncertain"),
+    ("ACME will not manufacture batteries.", "batteries", "uncertain"),
+    ("ACME, which does not make seats, makes brakes.", "brakes", "active"),
+    ("ACME did not stop making batteries.", "batteries", "active"),
+    ("ACME manufactured batteries until 2020.", "batteries", "ended"),
+    ("ACME will no longer make tyres after 2027.", "tyres", "planned_end"),
+    ("ACME stopped manufacturing batteries at the X plant but continues at Y.", "batteries", "active"),
+    ("ACME stopped making sedans and continues to make trucks in Ohio.", "sedans", "ended")])
 def test_the_sentence_says_whether_a_product_is_made_now(sentence, product, expected):
     assert production_status(sentence, [product]) == expected
 
@@ -43,6 +51,16 @@ def test_a_plan_is_not_production_until_a_source_says_so():
     late = production_state([plan], date(2028, 6, 1))
     assert late["supply_state"] == "planned" and late["needs_review"]
     assert production_state([plan, made], date(2028, 6, 1))["supply_state"] == "active"
+
+
+def test_the_end_at_one_plant_or_a_denial_is_not_the_end_of_the_product():
+    plant = fact("ACME stopped making cells at its Ohio plant.", "2026-05-01")
+    alone = production_state([plant], date(2026, 6, 1))
+    assert (alone["supply_state"], alone["state_reason"]) == ("uncertain", "only_part_ended")
+    made = fact("ACME makes cells in Leipzig.", "2026-04-01")
+    assert production_state([made, plant], date(2026, 6, 1))["supply_state"] == "active"
+    denied = production_state([fact("ACME does not make cells.", "2026-05-01")], date(2026, 6, 1))
+    assert (denied["supply_state"], denied["state_reason"]) == ("uncertain", "production_denied")
 
 
 def test_production_states_are_part_of_the_graph_and_can_be_left_out():

@@ -64,7 +64,7 @@ def largest_changes(
                 "same_week_in_earlier_years": sum(usual) / len(usual) if usual else None,
                 "news": list(dict.fromkeys(
                     event["title"] for event in events_of_week(events, week, last)
-                    if name in event["affected"] and event["status"] != "no_end_given")),
+                    if name in event["affected"] and event["status"] in ("new", "in_effect"))),
                 # Not known in that week's graph; USDA often explains a change afterwards.
                 "news_a_week_later": list(dict.fromkeys(
                     event["title"] for event in events
@@ -101,7 +101,7 @@ def report(
 
 
 def _news(events: list[dict[str, Any]], weeks: list[str]) -> dict[str, Any]:
-    """How many events could enter the graphs, and which ones still last in the last week."""
+    """How many events could enter the graphs, and which older ones still matter in the last week."""
     known = [event for event in events if event["published"] <= weeks[-1]]
     used = [event for event in known if event.get("timing") != "forecast"]
     lasting = [event for event in events_of_week(events, weeks[-1], weeks[-2] if weeks[1:] else None)
@@ -111,7 +111,7 @@ def _news(events: list[dict[str, Any]], weeks: list[str]) -> dict[str, Any]:
         "after_the_last_week": len(events) - len(known),
         "items_in_the_graphs": len({(event["published"], event["title"]) for event in used}),
         # One item often tells the same thing in several sentences.
-        "still_in_effect": list({
+        "older_events": list({
             (event["title"], event["event_type"], event.get("start"), event.get("end")): {
                 key: event.get(key) for key in (
                     "title", "event_type", "affected", "published", "start", "end", "status")}
@@ -197,11 +197,13 @@ def render(result: dict[str, Any]) -> str:
             f"{news['in_the_graphs']} events from {news['items_in_the_graphs']} news items. Not in the "
             f"graphs: {news['forecasts']} forecasts, estimates or proposals, and "
             f"{news['after_the_last_week']} events published after the last week. Older events that "
-            "still last in the last week:"),
-            _table(["event", "type", "names", "since", "until"],
+            "still matter in the last week:"),
+            _table(["event", "type", "names", "since", "until", "in the last week"],
                    [[row["title"], row["event_type"], ", ".join(row["affected"]) or "-",
-                     row["start"] or row["published"], row["end"] or "no end given"]
-                    for row in news["still_in_effect"]])]
+                     row["start"] or row["published"], row["end"] or "no end given",
+                     {"planned": "starts later", "perhaps_over": "perhaps over, a recovery was reported"}.get(
+                         row["status"], "lasts")]
+                    for row in news["older_events"]])]
     parts += ["## Limits", """\
 - The table shows inspected exports, not what a country consumes or buys elsewhere.
 - A region that already ships to a country may lack the capacity to replace another one.

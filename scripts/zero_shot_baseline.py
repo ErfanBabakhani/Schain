@@ -7,7 +7,9 @@ are described without an example of a solved text, and a second prompt numbers t
 two forms of one company get one number. Like their graph it is static, so every relation is
 active. There is no evidence sentence, no second model and no rule. The wording of both prompts
 is our own, because theirs may not be changed (CC BY-NC-ND); their results came from GPT-4 and
-cannot be compared with the numbers of this script.
+cannot be compared with the numbers of this script. So it is inspired by their method and does
+not repeat it: they merge the names of every type of entity, here only the two sides of a supply
+relation are merged, because nothing else is scored.
 
 The facts are written where the config stores them, so ``evaluate`` reads them like any run.
 """
@@ -65,17 +67,17 @@ MAX_CHARACTERS = 24_000         # longer texts are read in parts
 NAMES_PER_CALL = 80
 
 
-def _ask(llm: Any, prompt: str, field: str, cache: Path) -> list[Any]:
+def _ask(llm: Any, prompt: str, field: str, cache: Path) -> dict[str, Any]:
     model = getattr(llm, "model_name", "")
     path = cache / f"{hashlib.sha256(f'{model}|{prompt}'.encode()).hexdigest()[:20]}.json"
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
-    rows = _parse_object(llm.invoke(prompt).content).get(field)
-    if not isinstance(rows, list):
+    answer = _parse_object(llm.invoke(prompt).content)
+    if not isinstance(answer.get(field), list):
         raise ValueError(f"no list {field!r} in the answer")
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(path, rows)
-    return rows
+    atomic_write_json(path, answer)
+    return answer
 
 
 def _parts(text: str) -> list[str]:
@@ -93,16 +95,27 @@ def merged_names(llm: Any, names: list[str], cache: Path) -> dict[str, str]:
     for start in range(0, len(names), NAMES_PER_CALL):
         batch = names[start:start + NAMES_PER_CALL]
         first: dict[str, str] = {}
-        for row in _ask(llm, MERGE.format(names="\n".join(batch)), "names", cache):
+        for row in _ask(llm, MERGE.format(names="\n".join(batch)), "names", cache)["names"]:
             name = str(row.get("name") or "") if isinstance(row, dict) else ""
             if name in batch and row.get("number") is not None:
                 ids[name] = first.setdefault(str(row["number"]), ids[name])
     return ids
 
 
-def run(llm: Any, texts: list[Path], cache: Path) -> tuple[pd.DataFrame, pd.DataFrame, int]:
-    """Facts, edges and the number of texts whose answer could not be read."""
-    rows, failed = [], 0
+def _pairs(answer: dict[str, Any]) -> set[tuple[str, str]]:
+    """Supplier and customer, unless the model itself says that one of them is no company."""
+    entities = [row for row in answer.get("entities") or [] if isinstance(row, dict)]
+    companies = {normalization_key(str(row.get("name") or "")) for row in entities
+                 if str(row.get("type") or "").strip().casefold() == "company"}
+    others = {normalization_key(str(row.get("name") or "")) for row in entities} - companies
+    pairs = {(str(row.get("source") or "").strip(), str(row.get("target") or "").strip())
+             for row in answer["relationships"] if isinstance(row, dict) and row.get("type") == "suppliesTo"}
+    return {pair for pair in pairs if not {normalization_key(name) for name in pair} & others}
+
+
+def run(llm: Any, texts: list[Path], cache: Path) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+    """Facts, edges and the texts whose answer could not be read. Any other error stops the run."""
+    rows, failed = [], []
     for path in texts:
         document = load_document(path)
         try:
@@ -110,11 +123,9 @@ def run(llm: Any, texts: list[Path], cache: Path) -> tuple[pd.DataFrame, pd.Data
                        for part in _parts(document["text"])]
         except ValueError as error:
             print(f"failed: {path.name}: {error}")
-            failed += 1
+            failed.append(path.name)
             continue
-        pairs = {(str(row.get("source") or "").strip(), str(row.get("target") or "").strip())
-                 for answer in answers for row in answer
-                 if isinstance(row, dict) and row.get("type") == "suppliesTo"}
+        pairs = set().union(*map(_pairs, answers))
         rows += [{"doc_id": document["doc_id"], "relation": "suppliesTo", "subject_name": supplier,
                   "object_name": customer, "supply_status": "active", "evidence": "",
                   "published_at": document.get("published_at")}
@@ -143,10 +154,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     if not texts:
         parser.error(f"no .txt file in {args.input}")
     facts, edges, failed = run(build_llm(config), texts, storage_path(config, "extractions") / "zero_shot")
+    atomic_write_json(storage_path(config, "extracted_facts").with_name("failed_texts.json"), failed)
     atomic_write_parquet(facts, storage_path(config, "extracted_facts"))
     atomic_write_parquet(edges, storage_path(config, "edge_support"))
-    print(f"{len(facts)} supply relations from {len(texts)} texts; {failed} failed")
-    return 1 if failed == len(texts) else 0
+    print(f"{len(facts)} supply relations from {len(texts)} texts; {len(failed)} failed")
+    return 1 if len(failed) == len(texts) else 0
 
 
 if __name__ == "__main__":

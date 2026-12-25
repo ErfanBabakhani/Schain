@@ -34,7 +34,7 @@ from ..sources.retrieve import (
 from .research import ORDERS
 from .snapshot import relation_rows, write_week
 from .versions import (
-    file_key, keep_first_dates, list_before, missing_from_list, register_version, url_key,
+    file_key, keep_first_dates, list_before, list_seen_again, missing_from_list, register_version, url_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -118,13 +118,15 @@ def _read_documents(
     config, connection, llm, ontology, driver, target: Path, day: date,
     document_date: Optional[str], checkpoint_manager, judge_llm, details: dict[str, Any],
 ) -> dict[str, Any]:
-    lists: list[tuple[dict[str, Any], str, bool]] = []
+    lists: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
 
     def prepare(document: dict[str, Any], path: Path) -> Optional[dict[str, Any]]:
         table = document.get("_table")
         # An undated list describes the week it was handed in. An undated text may be old.
         key = file_key(path, target)
         document["published_at"] = document.get("published_at") or document_date
+        if table:
+            document = list_seen_again(document, key, connection, day)
         if table and not document["published_at"]:
             known = state.source_version(connection, key, document["doc_id"]) or {}
             document["published_at"] = known.get("published_at") or day.isoformat()
@@ -132,15 +134,16 @@ def _read_documents(
         if note:
             details["pages_without_new_text"].append(note)
         if table:
-            lists.append((document, key, bool(table[1].get("complete"))))
+            lists.append((document, key, table[1]))
         return document
 
     summary = run_ingest(config, connection, llm, ontology, driver, target,
                          checkpoint_manager=checkpoint_manager, judge_llm=judge_llm, prepare=prepare)
     # Only now it is known which lists were read.
-    for document, key, complete in lists:
+    for document, key, mapping in lists:
         if previous := list_before(connection, key, document["doc_id"], day):
-            details["missing_from_lists"] += missing_from_list(config, document, previous, complete)
+            details["missing_from_lists"] += missing_from_list(
+                config, document, previous, bool(mapping.get("complete")), mapping.get("unread_rows") or ())
     return summary
 
 
@@ -174,8 +177,10 @@ def _plan(
     ended, settings = [], config.get("relation_search") or {}
     if rank is None:
         rank, share = ORDERS[settings.get("order", "oldest")], float(settings.get("ended_share", 0.0))
-        ended = rank(rows, day, seeds=_seeds(connection), checked=checked,
-                     states=("ended",))[:round(searches * share)]
+        # With two searches a week and a share of 20% every fifth search is for an ended relation.
+        week = day.toordinal() // 7
+        places = int((week + 1) * searches * share + 1e-9) - int(week * searches * share + 1e-9)
+        ended = rank(rows, day, seeds=_seeds(connection), checked=checked, states=("ended",))[:places]
     queue = rank(rows, day, seeds=_seeds(connection), checked=checked)
     # The places for ended relations come last, and are given back when there are none.
     for row in [*queue[:searches - len(ended)], *ended, *queue[searches - len(ended):]]:

@@ -60,15 +60,22 @@ class Relation:
 
 
 def make_world(world: World, seed: int) -> list[Relation]:
-    return [_relation(world, random.Random(f"{seed}:{number}"), number)
-            for number in range(world.relations)]
+    """Every pair of companies has one relation, because the graph keeps one history per pair."""
+    relations: list[Relation] = []
+    for number in range(world.relations):
+        taken = {int(relation.supplier.split()[1]) for relation in relations[number - number % 4:]}
+        relations.append(_relation(world, random.Random(f"{seed}:{number}"), number, taken))
+    return relations
 
 
-def _relation(world: World, rng: random.Random, number: int) -> Relation:
+def _relation(world: World, rng: random.Random, number: int, taken: set[int]) -> Relation:
     # Company 0 is the seed; every company has up to four suppliers.
     customer, supplier = number // 4, number + 1
     if world.shared and number > customer + 1 and rng.random() < world.shared:
         supplier = rng.randint(customer + 1, number)
+        if supplier in taken:
+            free = [other for other in range(customer + 1, number + 1) if other not in taken]
+            supplier = rng.choice(free) if free else number + 1
     relation = Relation(f"r{number:04d}", f"company {supplier}", f"company {customer}")
     horizon = world.first_day + timedelta(weeks=world.weeks)
     reports: list[tuple[date, str, Optional[date], str]] = []

@@ -51,7 +51,9 @@ sent to the internet, and without `--input` no document is needed.
    read again. A page that only lost or moved sentences is listed in the report and not read.
 2. **Supplier lists.** A pair that is gone from the new version of a list is reported and
    changes nothing. With `complete: true` in the column file it becomes `uncertain`, never
-   `ended`, and the list may then be empty. A list that could not be read is not compared.
+   `ended`, and the list may then be empty. A list that could not be read is not compared, and
+   the report names the rows that could not be read. When an older content of a list comes back,
+   this counts as a new version of that day. A list that did not change confirms nothing.
 3. **Search for known relations** (`--search N`). The N relations that nothing has confirmed
    or looked at for longest get one neutral query and one about an ending. With
    `relation_search.order: priority` four ranks count equally: this one, the place in the
@@ -73,6 +75,8 @@ In both cases every number about a past day, also the count of sources, leaves l
 `scripts/weekly_experiments.py` compares the temporal rule with the others in
 `schain/weekly/rules.py`, "oldest first" with the priority order and a random choice, and our
 limit of 90 days for an undated end with 30 and 180 days, on made-up worlds with a known truth.
+`--seed` picks the world whose texts `--texts` writes: one world for choosing prompts, another one
+for the final run.
 
 ## Expansion depth
 
@@ -232,8 +236,10 @@ complete source sentence, taken from the document by code; the model's own quote
   old wording. Every later period (plan, ending, restart) follows the same rules.
 - Only an ending that both models read ends a relation. "A supplied B in 2020" alone gives
   `uncertain`, and needs review when one of the models read an ending. An ending of unclear
-  scope never ends the relation.
-- A renewal for a later date does not show supply before that date.
+  scope never ends the relation. When it is due and no newer supply is reported, the relation
+  is `uncertain`.
+- A renewal for a later date does not show supply before that date. If nothing else is known,
+  the relation is `uncertain` until then.
 - An event date is kept only if the evidence sentence states it, otherwise it stays empty.
   The answers of both models stay in `extracted_date` and `judged_date`.
 - A publication date given later (`--document-date`) corrects a document that was already
@@ -343,7 +349,9 @@ is different: it measures overlap with an external reference dataset (see
 
 For `produces` no model is asked about time. Fixed rules read the evidence sentence
 (`schain/kg/production.py`): "will build ... from 2028" is `planned`, "stopped making ..." is
-`ended`, anything else is `active`. `temporal.production_states: false` turns this off.
+`ended`, "denied that it makes ..." is `uncertain`, anything else is `active`. The end at one
+plant or in one country does not end the product. `temporal.production_states: false` turns this
+off.
 
 ## Experiments that need a GPU
 
@@ -352,14 +360,21 @@ First it compares every text with the hash in its label file and stops if one di
 change one thing at a time:
 
 - the small and the large reader, each checking itself and with the separate judge;
-- no second reading at all (only the fixed rules) and a zero-shot baseline;
+- no second reading of the sentences (only the fixed rules; the reader still merges names), and
+  a zero-shot baseline;
 - each addition to the prompts alone, and both;
 - the same texts with invented company names, the choice of chunks on long texts, and the
   made-up weeks.
 
 `--smoke` does each labelled run on two texts, to see that the models start and answer. Each run
-has its own storage, reads only the texts of its part, and is not repeated after a stop. One
+has its own storage, reads only the texts of its part, and is not repeated after a stop. When
+the code, a model, a setting, a text or a label has changed, the old result is moved to `old` and
+the run is done again. A run in which a model did not answer for some text gives no result. One
 repeat is the default; `--only NAME --repeats 3` adds repeats where two runs are close.
+
+The main scores are counted over all labels: F1 of the relations, F1 of the statuses, F1 of the
+products, and the accuracy of the final states. Scores that look only at the relations a run
+found are kept under `conditional`, because a run that finds less can look better there.
 Everything is chosen on the "tune" part of the labels. `--final NAME` then runs the chosen one,
 the old system and the baseline on the "test" part, and refuses a second choice.
 
@@ -402,7 +417,9 @@ others. With `--events` the model reads USDA's weekly news. An event is kept onl
 sentence that stands in the text. It is linked to a region, grain or country that this
 sentence or the title names, and enters the graph of the week in which it was published. A
 restriction, a tariff or a rule stays until its end, or for 90 days if none is stated; a sale
-or a weekly price does not. Forecasts, estimates and proposals are stored but enter no graph.
+or a weekly price does not. A later recovery at the same place marks it as perhaps over, and an
+event that starts later is listed as planned. Forecasts, estimates and proposals are stored but
+enter no graph.
 `insights.md` puts news and changes side by side and claims no cause.
 
 ## Inspecting the graph in Neo4j

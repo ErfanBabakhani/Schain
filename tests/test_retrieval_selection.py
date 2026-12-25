@@ -92,6 +92,7 @@ def test_an_event_with_one_sentence_left_is_still_told():
               "events": [((CUE, "Not in the text."), True)]}]
     result = evidence_recall(texts, {"method": "all"})
     assert (result["recall"], result["events_kept"], result["endings_missed"]) == (.5, 1, 0)
+    assert result["events_complete"] == 0       # the other sentence may be the one with the name
 
 
 def test_only_the_chosen_chunks_reach_the_model(ingest_config, ontology):

@@ -60,13 +60,17 @@ def _stops(claims: list[Claim]) -> list[Claim]:
     """The claims for a rule that knows only "supplies" and "stopped supplying".
 
     A planned end without a date is not yet a stop, and a plan is replaced by a report that
-    supply really stopped before the planned day.
+    supply really stopped before the planned day. A renewal reported before the planned day
+    withdraws the plan. These rules have no word for that, so they are told by leaving it out.
     """
     real = [(claim["published_at"], _day(claim.get("event_end")) or _day(claim["published_at"]))
             for claim in claims if claim["supply_status"] in CLOSED]
     return [claim for claim in claims if claim["supply_status"] != "planned_end" or (
         (end := _day(claim.get("event_end"))) is not None
-        and not any(claim["published_at"] <= said and stopped < end for said, stopped in real))]
+        and not any(claim["published_at"] <= said and stopped < end for said, stopped in real)
+        and not any(other["supply_status"] == "renewed"
+                    and claim["published_at"] < other["published_at"] <= end.isoformat()
+                    and (_day(other.get("event_start")) or end) <= end for other in claims))]
 
 
 def _expire_plans(claims: list[Claim], day: date) -> list[Claim]:

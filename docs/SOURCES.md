@@ -45,8 +45,9 @@ Own rules: the list of names under which the news mentions a region (`MENTIONS`)
 belongs to the places in its own sentence or the title, and to those of the sentence before only
 if these name none; a date found elsewhere in the item is not used if it stands in the sentence
 of an event of another kind; words such as "could", "estimated" and "proposed" make a forecast; a
-start date after publication makes an event "announced"; disruptions, capacity, rules and set
-prices last until the stated end, a recovery at the same place, or 90 days.
+start date after publication, or "will be" before the verb, makes an event "announced"; a date in
+a sentence about another place is not used; disruptions, capacity, rules and set prices last until
+the stated end or for 90 days; a later recovery at the same place marks them as perhaps over.
 
 ## Tables (`schain/tabular.py`)
 
@@ -59,17 +60,20 @@ stated share (10 to 100%), because no table gives a spare capacity.
 | Part | Source | Use here |
 |---|---|---|
 | Name grouping score | Bagga and Baldwin 1998, B-cubed | over the names a run used for labelled companies |
+| Pairing of labelled and found events | the assignment problem, `linear_sum_assignment` in [SciPy](https://github.com/scipy/scipy), BSD-3-Clause | library; what makes two events comparable is our own rule |
 | Documents | 60 public articles and company releases, 2013 to 2026, from Electrek, CnEVPost, The Korea Herald, GlobeNewswire, MacRumors, 9to5Mac | only address, text hash and the sentences that prove a label are stored |
 
-| Baseline without checks (`scripts/zero_shot_baseline.py`) | AlMahri, Xu, Brintrup, [arXiv:2408.07705](https://arxiv.org/abs/2408.07705), CC BY-NC-ND | the method (zero-shot extraction, then a second prompt that merges names, no time); the prompts are written anew, and the model is ours instead of GPT-4 |
+| Baseline without checks (`scripts/zero_shot_baseline.py`) | AlMahri, Xu, Brintrup, [arXiv:2408.07705](https://arxiv.org/abs/2408.07705), CC BY-NC-ND | inspired by it, not a copy: zero-shot extraction, then a second prompt that merges names, no time; the prompts are written anew, and the model is ours instead of GPT-4 |
 | Texts with invented names (`scripts/rename_texts.py`) | the question of CovEReD: Modarressi, Köksal, Schütze (2024), [arXiv:2407.06699](https://arxiv.org/abs/2407.06699) | they swap entities to make counterfactual documents; here every labelled company gets one made-up name everywhere. Names, rules and code are ours |
 
 Own rules: entities, relations, events and evidence are matched separately; relations marked as
 doubtful while labelling are left out in both directions; intervals are drawn over event groups,
 so two reports of one event never count as two independent cases; "uncertain" and "contested"
-answers lower the coverage and are reported beside the accuracy. Two events are compared only if
-they share a sentence, or have one status and no two different dates; a labelled event without
-a partner counts as a wrong status. A relation that was not found is a wrong final state; the `if_found` numbers leave it out. When several documents about
+answers lower the coverage and are reported beside the accuracy. Two events are paired only if
+they share a sentence, or have the same status and dates that agree; the pairing with the most
+right statuses is used. The same status in another sentence, without a date, is reported and not
+counted. A labelled event without a partner is missed, a found one without a partner is wrong, and
+both lower the F1 of the statuses. The precision of endings counts invented relations as well. A relation that was not found is a wrong final state; the `if_found` numbers leave it out. When several documents about
 one relation disagree, its final state is scored only against a `timelines` entry. The labels are provisional
 until a person has checked them.
 
@@ -80,7 +84,8 @@ sentence; only spellings of the same words are one product, so "steel" and "stai
 apart; a pause counts from its first day; the end at one plant or
 of one contract does not end the product; when all known products have ended and nobody said that
 the relation has, the relation is `uncertain`; newer news of supply keeps the relation active but
-does not reopen an ended product; a pause holds until normal supply is reported again.
+does not reopen an ended product; a pause holds until normal supply is reported again; of several
+reports of one kind the newest counts, from the day it names.
 
 ## Weekly graph and its experiments (`schain/weekly/`)
 
@@ -94,14 +99,26 @@ list; the 90 days after which an announced end without a date becomes uncertain;
 ranks and the network weight of the targeted search; the made-up world and all its rates. The
 baselines ignore an announced end without a date and replace a plan by an earlier real stop; both
 readings are ours. "90 days" after their name means that they get our limit as well. A contradiction is the same for every rule, an ending of the whole relation. The
-experiments therefore compare rules on identical claims, not Graphiti or ATOM as systems. The
-made-up world does not use the state rules of this project.
+experiments therefore compare rules on identical claims, not Graphiti or ATOM as systems. A
+report that an announced end is withdrawn is given to every rule. The made-up world has one
+relation per pair of companies and does not use the state rules of this project.
 
-What the experiments show so far, on made-up worlds only: on the plain question "does it hold
-today" our rule is not better than the Graphiti-inspired one. It is wrong less often about
-running relations than the rules that find more endings, and it says where it is not sure: of the
-relations it calls contested half are still running, of the uncertain ones about one in six. An
-announced end without a date stays `ending` and is marked for review; half of these have ended.
+What the experiments show, on made-up worlds only (seven settings, 20 worlds each, macro-F1 on
+"does it hold today"):
+
+- Our rule is slightly better than the Graphiti-inspired one: +0.007 to +0.017. With the same
+  90-day limit for both, +0.002 to +0.014, and in two of the seven settings the interval
+  includes zero.
+- It is not the best rule everywhere. With many old texts the ATOM-inspired rule is better by
+  0.08, and when most endings are never reported a window of 26 weeks is better by 0.04.
+- Leaving `contested` relations out of the graph would raise the score in six of the seven
+  settings (by 0.02 to 0.12) and lower it when texts are misread more often (by 0.01). But then
+  9 to 22% of the running relations are missing instead of 3 to 7%, so they stay in, marked.
+- It says where it is not sure: 10 to 20% of the answers. The other answers are right in 83 to
+  90% of the cases, against 81 to 86% over all answers.
+- 30 or 180 days instead of 90 change the score by 0.005 at most.
+- Searching for the relation that was confirmed longest ago is better than the priority order
+  (+0.004 to +0.011), a random choice (+0.008 to +0.012) and no search (+0.03 to +0.05).
 
 ## Choice of chunks (`schain/retrieval/`)
 

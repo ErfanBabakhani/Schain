@@ -6,11 +6,12 @@ not news, so it keeps the earlier day and cannot confirm a relation a second tim
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from datetime import date
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 import pandas as pd
 
@@ -64,6 +65,37 @@ def _earlier(connection, key: str) -> list[str]:
             if Path(row["source_path"]).as_posix().endswith("/" + name)]
 
 
+def list_seen_again(document: dict[str, Any], key: str, connection, day: date) -> dict[str, Any]:
+    """The list as it is today, under an id of its own if an older content came back.
+
+    A list that names A, then does not, and then names it again is equal to its first version.
+    What it says today is still news: A is back. So the content and the day on which it was
+    seen are two things. A list that did not change since the last look says nothing new.
+    """
+    shown = state.version_shown_on(connection, key, day.isoformat())
+    known = {doc: (state.source_version(connection, key, doc) or {}).get("same_as") or doc
+             for doc in state.source_versions(connection, key)}
+    if shown is None or document["doc_id"] not in known.values():
+        return document
+    if known[shown["doc_id"]] != document["doc_id"]:
+        own_day = document.get("published_at")
+        if own_day and shown["published_at"] and own_day <= shown["published_at"]:
+            return document         # an old file was handed in again
+        content = hashlib.sha256(f"{document['content_hash']}|{day.isoformat()}".encode()).hexdigest()
+        return {**document, "doc_id": content[:len(document["doc_id"])], "content_hash": content,
+                "same_content_as": document["doc_id"]}
+    if shown["same_as"]:
+        content = _load_content_hash(connection, shown["doc_id"])
+        return {**document, "doc_id": shown["doc_id"], "content_hash": content,
+                "same_content_as": document["doc_id"]}
+    return document
+
+
+def _load_content_hash(connection, doc_id: str) -> str:
+    row = connection.execute("SELECT content_hash FROM documents WHERE doc_id = ?", (doc_id,)).fetchone()
+    return row["content_hash"] if row else doc_id
+
+
 def register_version(
     document: dict[str, Any], key: str, config: dict[str, Any], connection, day: date,
 ) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
@@ -109,7 +141,8 @@ def register_version(
         # The page still shows its first date. The change is not older than our last look,
         # and all that is certain is that it was there today.
         published = today
-    state.record_source_version(connection, key, doc_id, today, published)
+    state.record_source_version(
+        connection, key, doc_id, today, published, same_as=document.get("same_content_as"))
     logger.info("%s has a new version: %s after %s", key, doc_id, earlier[-1])
     return {**document, "published_at": published, "version_of": earlier[0]}, None
 
@@ -171,11 +204,13 @@ def keep_first_dates(config: dict[str, Any], connection) -> int:
 
 def missing_from_list(
     config: dict[str, Any], document: dict[str, Any], previous: str, complete: bool,
+    unread_rows: Sequence[int] = (),
 ) -> list[dict[str, Any]]:
     """Pairs of the previous list that are gone from this one.
 
     A missing name is not an ending. It is only reported, unless the user said that the
-    list is complete; then the relation becomes uncertain.
+    list is complete; then the relation becomes uncertain. A list with a row that could not be
+    read is not complete, because the missing name may stand there.
     """
     path = storage_path(config, "extracted_facts")
     facts = pd.read_parquet(path) if path.exists() else pd.DataFrame()
@@ -185,13 +220,15 @@ def missing_from_list(
                    & (facts.supply_status != NOT_LISTED)]
     here = supply[supply.doc_id == document["doc_id"]]
     present = set(zip(here.subject_id, here.object_id))
+    complete = complete and not unread_rows
     gone, rows = [], []
     old = supply[supply.doc_id == previous].drop_duplicates(["subject_id", "object_id"])
     for row in old.to_dict("records"):
         if (row["subject_id"], row["object_id"]) in present:
             continue
         gone.append({"supplier": row["subject_name"], "customer": row["object_name"],
-                     "list": document["title"], "list_is_complete": complete})
+                     "list": document["title"], "list_is_complete": complete,
+                     **({"rows_without_a_name": list(unread_rows)[:20]} if unread_rows else {})})
         note = (f"{document['title']}: no row for {row['subject_name']} -> {row['object_name']}; "
                 "the previous version had one.")
         rows.append({

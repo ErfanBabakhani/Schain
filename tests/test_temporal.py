@@ -183,8 +183,30 @@ def test_supply_that_resumes_later_is_not_running_yet():
     resumes = said("renewed", "2025-01-01", "January 2026", text="A will resume supplying B in January 2026.")
     extended = said("renewed", "2025-01-01", "January 2026", text="B extended the contract from January 2026.")
     assert supply_state([resumes], date(2025, 1, 10))["supply_state"] == "planned"
-    # Only a running contract can be extended.
-    assert supply_state([extended], date(2025, 1, 10))["supply_state"] == "active"
+    # A contract can be extended before anything was delivered, so this alone proves no supply.
+    alone = supply_state([extended], date(2025, 1, 10))
+    assert (alone["supply_state"], alone["state_reason"], alone["needs_review"]) == (
+        "uncertain", "renewed_from_a_later_day", True)
+    before = said("active", "2024-06-01", doc="d0")
+    assert supply_state([before, extended], date(2025, 1, 10))["supply_state"] == "active"
+    begun = supply_state([extended], date(2026, 3, 1))
+    assert (begun["supply_state"], begun["needs_review"]) == ("active", True)
+
+
+def test_a_due_end_of_unknown_scope_leaves_nothing_certain():
+    before = said("active", "2024-01-01")
+    plan = said("planned_end", "2025-01-01", "February 2025", doc="d2", scope="unknown")
+    early = supply_state([before, plan], date(2025, 2, 10))
+    assert (early["supply_state"], early["needs_review"]) == ("active", True)
+    late = supply_state([before, plan], date(2025, 3, 1))
+    assert (late["supply_state"], late["state_reason"]) == ("uncertain", "ending_scope_unknown")
+    for news in (said("active", "2025-02-28", doc="d3"), said("active", "2025-03-01", doc="d3"),
+                 said("renewed", "2025-01-20", doc="d3")):
+        expected = "uncertain" if news["published_at"] == "2025-02-28" else "active"
+        assert state_of(before, plan, news, as_of=date(2025, 3, 1)) == expected
+    undated = said("planned_end", "2025-01-01", doc="d2", scope="unknown")
+    assert [state_of(before, undated, as_of=day) for day in (date(2025, 3, 1), date(2025, 6, 1))] == [
+        "active", "uncertain"]
 
 
 def test_a_planned_end_of_one_product_leaves_the_relation_active():
@@ -353,8 +375,9 @@ def test_a_renewal_that_takes_effect_later_is_not_supply_yet():
         said("renewed", "2024-02-01", "January 2026", doc="2"),
     ]
     assert state_of(*rows, as_of=date(2024, 6, 1)) == "planned"
-    # Without an ending in between, supply simply goes on.
-    assert state_of(rows[1], as_of=date(2024, 6, 1)) == "active"
+    # Without an ending in between, supply that was seen before simply goes on.
+    seen = said("active", "2023-01-01", doc="0")
+    assert state_of(seen, rows[1], as_of=date(2024, 6, 1)) == "active"
 
 
 def test_two_reports_of_the_same_day_that_disagree_are_contested():
@@ -386,8 +409,11 @@ def test_a_past_period_does_not_end_a_relation_that_is_reported():
 def test_an_ending_of_unknown_scope_does_not_close_the_relation():
     ending = said("ended", "2024-05-01", "2024-04-01", doc="1", scope="unknown")
     with_supply = supply_state([said("active", "2023-05-01", doc="2"), ending], TODAY)
-    assert (with_supply["supply_state"], with_supply["needs_review"]) == ("active", True)
+    # The last news is an ending, of all or of a part, and nothing was seen since.
+    assert (with_supply["supply_state"], with_supply["needs_review"]) == ("uncertain", True)
     assert state_of(ending) == "uncertain"
+    same_day = said("active", "2024-05-01", doc="1")
+    assert state_of(said("active", "2023-05-01", doc="2"), ending, same_day) == "active"
 
 
 def test_the_order_of_the_facts_never_changes_the_result():

@@ -170,6 +170,31 @@ def test_a_date_is_not_a_figure():
     assert event["numbers"] == ["30 vessels", "5 percent"]
 
 
+def test_a_figure_inside_another_figure_is_not_in_the_sentence():
+    sentence = "Grain exports from New Orleans rose to 12,000 tons, up 2.5 percent, in 2026."
+    (event,), _ = events.check(
+        answer(evidence=sentence, numbers=["2,000", "12,000 tons", "12,000", "5 percent", "2.5 percent", "2,000 tons"]),
+        {**ITEM, "description": sentence}, PLACES)
+    assert event["numbers"] == ["12,000 tons", "12,000", "2.5 percent"]
+
+
+def test_the_date_of_another_place_is_not_taken():
+    """The model returned one event only, so nothing but the place shows whose date it is."""
+    item = {**ITEM, "title": "Port news", "description": (
+        "The Port of Houston is closed today. New grain capacity opened in Seattle in 2024.")}
+    reply = answer(affected=[], other_affected=["Port of Houston"], start_date="2024", end_date="",
+                   evidence="The Port of Houston is closed today.")
+    (event,), _ = events.check(reply, item, set(events.MENTIONS))
+    assert event["affected"] == ["N. TEXAS"] and event["start"] is None
+
+
+def test_a_grant_that_will_be_used_is_only_announced():
+    sentence = "In New Orleans, a grant will be used to replace a loader."
+    (event,), _ = events.check(answer(evidence=sentence, start_date="", end_date="", event_type="capacity"),
+                               {**ITEM, "description": sentence}, PLACES)
+    assert event["timing"] == "announced"
+
+
 def test_a_lasting_event_stays_until_its_end_is_known():
     def event(kind, published, **more):
         return {"title": kind, "event_type": kind, "published": published, "timing": "in_effect",
@@ -182,14 +207,21 @@ def test_a_lasting_event_stays_until_its_end_is_known():
     assert status([closed], "2027-02-11", "2027-02-04") == []           # 90 days are over
     opened = event("recovery", "2026-11-19")
     assert status([closed, opened], "2026-11-12", "2026-11-05") == [("disruption", "no_end_given")]
-    assert status([closed, opened], "2026-11-19", "2026-11-12") == [("recovery", "new")]
+    # Another terminal of the region may have reopened, so the first event is not simply dropped.
+    assert status([closed, opened], "2026-11-19", "2026-11-12") == [
+        ("disruption", "perhaps_over"), ("recovery", "new")]
     fee, price = (event("cost", "2026-11-05", evidence=text) for text in (
         "The port raised its fees.", "Diesel fell to $5."))
     assert status([fee, price, event("demand", "2026-11-05")], "2026-11-12", "2026-11-05") == [
         ("cost", "no_end_given")]
     later = event("cost", "2026-10-29", start="2026-11-10", timing="announced", evidence="new tariffs")
     assert [status([later], week, last) for week, last in (
-        ("2026-11-05", "2026-10-29"), ("2026-11-12", "2026-11-05"))] == [[], [("cost", "no_end_given")]]
+        ("2026-11-05", "2026-10-29"), ("2026-11-12", "2026-11-05"))] == [
+            [("cost", "planned")], [("cost", "no_end_given")]]
+    works = event("capacity", "2026-10-29", start="2026-11-10", end="2026-11-20", timing="announced")
+    assert [status([works], week, last) for week, last in (
+        ("2026-11-05", "2026-10-29"), ("2026-11-12", "2026-11-05"), ("2026-11-26", "2026-11-19"))] == [
+            [("capacity", "planned")], [("capacity", "in_effect")], []]
     guess = event("disruption", "2026-11-05", timing="forecast")
     assert status([guess], "2026-11-05", None) == []
 
@@ -203,7 +235,7 @@ def test_a_graph_never_knows_later_news():
     planned = {"title": "rates", "event_type": "cost", "published": "2026-11-05", "start": "2027-01-01", "end": "2027-08-31"}
     assert [bool(events.events_of_week([planned], week, last)) for week, last in (
         ("2026-11-05", None), ("2026-11-12", "2026-11-05"), ("2027-01-07", "2026-12-31"))] == [
-        True, False, True]
+        True, True, True]       # between the two it is a plan
 
 
 class Reader:

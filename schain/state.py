@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS source_versions (
     published_at TEXT,                    -- the day this version counts from; never moved
     compared_on  TEXT,                    -- the week whose report compares it with the last one
     unread       INTEGER NOT NULL DEFAULT 0, -- seen, but it added no sentence
+    same_as      TEXT,                    -- the older version with the same content, when a list came back
     PRIMARY KEY (source_key, doc_id)
 );
 
@@ -202,7 +203,7 @@ def connect(path: Path) -> sqlite3.Connection:
     # Additive migration: existing checkpoint and Parquet identities remain valid.
     columns = {row["name"] for row in connection.execute("PRAGMA table_info(source_versions)")}
     for name, definition in {"published_at": "TEXT", "compared_on": "TEXT",
-                             "unread": "INTEGER NOT NULL DEFAULT 0"}.items():
+                             "unread": "INTEGER NOT NULL DEFAULT 0", "same_as": "TEXT"}.items():
         if name not in columns:
             connection.execute(f"ALTER TABLE source_versions ADD COLUMN {name} {definition}")
     columns = {row["name"] for row in connection.execute("PRAGMA table_info(frontier)")}
@@ -314,18 +315,29 @@ def source_version(
     return dict(row) if row else None
 
 
+def version_shown_on(
+    connection: sqlite3.Connection, source_key: str, day: str,
+) -> Optional[dict[str, Any]]:
+    """The version that was the current one on ``day``."""
+    row = connection.execute(
+        "SELECT * FROM source_versions WHERE source_key = ? AND unread = 0 AND first_seen <= ? "
+        "ORDER BY first_seen DESC, rowid DESC LIMIT 1", (source_key, day)).fetchone()
+    return dict(row) if row else None
+
+
 def record_source_version(
     connection: sqlite3.Connection, source_key: str, doc_id: str, day: str,
-    published_at: Optional[str] = None, unread: bool = False,
+    published_at: Optional[str] = None, unread: bool = False, same_as: Optional[str] = None,
 ) -> None:
     """Store a version. The date it was given first is kept, whatever a later run finds."""
     connection.execute(
-        "INSERT INTO source_versions (source_key, doc_id, first_seen, last_seen, published_at, unread) "
-        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(source_key, doc_id) DO UPDATE SET "
+        "INSERT INTO source_versions "
+        "(source_key, doc_id, first_seen, last_seen, published_at, unread, same_as) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_key, doc_id) DO UPDATE SET "
         "last_seen = max(last_seen, excluded.last_seen), "
         "published_at = coalesce(published_at, excluded.published_at), "
         "unread = min(unread, excluded.unread)",
-        (source_key, doc_id, day, day, published_at, int(unread)))
+        (source_key, doc_id, day, day, published_at, int(unread), same_as))
     connection.commit()
 
 

@@ -43,7 +43,7 @@ def score(relations: list[Relation], days: list[date],
     A relation counts from the first day on which any report about it was out, the same
     day for every rule. ``ending_recall`` asks only whether the relation is no longer shown
     as running after its end. A rule that forgets everything scores well there and badly in
-    ``false_ending_rate``, so the two belong together. ``weights`` adds the same score with
+    ``running_not_shown``, so the two belong together. ``weights`` adds the same score with
     each relation counted by its weight.
     """
     tp = fn = tn = 0
@@ -83,7 +83,7 @@ def score(relations: list[Relation], days: list[date],
         "endings": endings,
         "ending_recall": _ratio(found, endings),
         # Running relations that the rule calls not running.
-        "false_ending_rate": _ratio(fn, tp + fn),
+        "running_not_shown": _ratio(fn, tp + fn),
         "median_delay_days": statistics.median(delays) if delays else None,
     }
 

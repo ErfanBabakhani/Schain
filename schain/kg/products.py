@@ -23,7 +23,8 @@ def _words(item: Any) -> frozenset[str]:
     """Words that identify a product: "the battery cells" and "battery cell" are the same."""
     words = re.findall(r"[^\W_]+", text_of(item).casefold())
     return frozenset(
-        word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+        word[:-3] + "y" if len(word) > 4 and word.endswith("ies")
+        else word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
         for word in words if word not in _FILLER)
 
 
@@ -63,11 +64,17 @@ def _begins(claim: _Claim) -> date:
 
 
 def _change(claims: list[_Claim], as_of: date) -> tuple[Optional[str], Optional[str]]:
-    """The last pause or reduction that has begun, unless normal supply was reported after it."""
+    """The pause or reduction that began last, unless normal supply was reported after it.
+
+    The day on which it begins decides, not the day of the report. Of two reports of the same
+    kind the newer one counts, because it may move the day.
+    """
     changed = [claim for claim in claims if claim.change and _begins(claim) <= as_of]
     if not changed:
         return None, None
-    last = max(changed, key=lambda claim: (claim.published or date.min, claim.change))
+    newest = {claim.change: claim for claim in sorted(
+        changed, key=lambda claim: (claim.published or date.min, _begins(claim)))}
+    last = max(newest.values(), key=lambda claim: (_begins(claim), claim.published or date.min, claim.change))
     for claim in claims:
         if claim.change or claim.status not in OPEN or not claim.published:
             continue

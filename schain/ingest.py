@@ -80,7 +80,8 @@ def _load_input(
             if rows.empty and (problems["rows"] or not mapping.get("complete")):
                 raise ValueError("no row names both a supplier and a customer")
             document = table_document(path, rows, default_date)
-            document["_table"] = (rows, mapping)
+            document["_table"] = (rows, {
+                **mapping, "unread_rows": problems["rows_without_supplier_or_customer"]})
             summary["tables"][path.name] = problems
             return document
         return load_document(path, default_date=default_date)

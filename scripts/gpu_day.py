@@ -7,25 +7,32 @@
     python scripts/gpu_day.py --texts labels/texts --go --repeats 3 --only NAME   # repeat what is close
 
 Nothing starts without --go, and the script never submits a batch job. Each finished run
-leaves a result file and is not repeated. Models are loaded once per group of runs.
+leaves a result file and is not repeated while the code, the models, the settings, the texts and
+the labels stay the same. After a change the old result is moved to "old" and the run is done
+again. A run in which a model or a server did not answer gives no result. Models are loaded once
+per group of runs.
 
 Every run differs from "new model, new judge" or from "old model alone" in one thing. Prompts
-and models are chosen on the "tune" part of the labels. Then --final NAME runs the chosen one,
-the old system and the baseline once on the "test" part.
+and models are chosen on the "tune" part of the labels, by the F1 of the relations, the F1 of the
+statuses and the accuracy of the final states, all over every label. An addition to the prompts is
+chosen by the F1 of what it adds as well. Then --final NAME runs the chosen one, the old system
+and the baseline once on the "test" part.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import statistics
 import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import yaml
 
@@ -48,6 +55,7 @@ PRODUCTS: dict[str, Any] = {"temporal": {"read_products_and_changes": True}}
 ACTOR: dict[str, Any] = {"validation": {"evidence": {"resolve_unnamed_actor": True}}}
 BOTH: dict[str, Any] = {**PRODUCTS, **ACTOR}
 # The fixed rules (quote in the text, names, direction) stay; no model reads the sentence again.
+# The reader is still asked which names mean one company, as in all other runs.
 NO_CHECK: dict[str, Any] = {"validation": {"evidence": {"enabled": False}}}
 
 
@@ -186,20 +194,108 @@ def texts_of_split(source: Path, gold: Path, split: str, folder: Path,
     return texts.resolve(), folder / "labels.json"
 
 
+def _hash(paths: Iterable[Path], root: Path) -> str:
+    digest = hashlib.sha256()
+    for path in sorted(paths):
+        digest.update(f"{path.relative_to(root).as_posix()}\0".encode())
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()[:16]
+
+
+def fingerprint(name: str, inputs: dict[str, Any]) -> dict[str, Any]:
+    """Everything that a result depends on. The prompts are part of the code and the config."""
+    servers, kind, settings = RUNS[name]
+    code = [path for folder in ("schain", "config") for path in (ROOT / folder).rglob("*")
+            if path.suffix in (".py", ".yaml")]
+    code += [ROOT / "scripts/gpu_day.py", ROOT / "scripts/zero_shot_baseline.py"]
+    result = {"code": _hash(code, ROOT), "settings": settings,
+              "models": [" ".join(serve_command(*entry)[1:]) for entry in SERVERS[servers]]}
+    if inputs[kind] is None:
+        return result
+    if kind == "weeks":
+        texts, gold = list((inputs[kind] / "weeks").glob("*/*")), inputs[kind] / "truth.json"
+    else:
+        gold, folder = labelled(kind, inputs)
+        texts = list(folder.glob("*.txt"))
+    return {**result, "texts": _hash(texts, inputs[kind]), "labels": _hash([gold], gold.parent)}
+
+
+def changed(folder: Path, now: dict[str, Any]) -> list[str]:
+    """What is different since this run was started; empty for a new one."""
+    path = folder / "fingerprint.json"
+    if not path.exists():
+        return ["unknown"] if (folder / "result.json").exists() else []
+    before = json.loads(path.read_text(encoding="utf-8"))
+    return [key for key in now if before.get(key) != now[key]]
+
+
+def prepare(folder: Path, output: Path, now: dict[str, Any]) -> None:
+    """An empty folder, unless a stopped run can simply go on.
+
+    After a change, or after a run without all answers, the old folder is moved away. Answers
+    are kept if the models are the same: they are stored under their complete prompt.
+    """
+    differs = changed(folder, now)
+    if folder.exists() and (differs or (folder / "incomplete.txt").exists()):
+        name = "-".join(folder.relative_to(output).parts)
+        aside = next(path for number in range(1, 10_000)
+                     if not (path := output / "old" / f"{name}-{number}").exists())
+        aside.parent.mkdir(parents=True, exist_ok=True)
+        folder.rename(aside)
+        if not {"models", "unknown"} & set(differs):
+            for answers in ("data/extractions", "data/state/llm_adjudication"):
+                if (aside / answers).exists():
+                    shutil.copytree(aside / answers, folder / answers, ignore=shutil.ignore_patterns("metrics"))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "fingerprint.json").write_text(json.dumps(now, indent=1), encoding="utf-8")
+
+
+# The model answered, but not in a form that can be read: its own mistake, also in a second run.
+BAD_ANSWER = ("invalid_json", "schema_error", "empty_output", "truncated_output", "parser_error")
+
+
+def unread_texts(folder: Path, expected: Optional[int]) -> int:
+    """How many texts the model could not answer properly. Raises if something technical failed:
+    a run that lost texts to a timeout must not be compared with a complete one."""
+    from schain.kg.extract import classify_extraction_error
+
+    data = folder / "data"
+    if (listed := data / "failed_texts.json").exists():        # the baseline has no database
+        return len(json.loads(listed.read_text(encoding="utf-8")))
+    connection = sqlite3.connect(data / "state/state.db")
+    try:
+        rows = connection.execute("SELECT status, error FROM documents").fetchall()
+    finally:
+        connection.close()
+    failed = [str(error) for status, error in rows if status not in ("RESOLVED", "COMMITTED")]
+    technical = [error for error in failed
+                 if classify_extraction_error(RuntimeError(error)) not in BAD_ANSWER]
+    if expected is not None and len(rows) != expected:
+        technical.append(f"{len(rows)} of {expected} texts were read")
+    for path in (data / "extractions/metrics").glob("*.json"):
+        calls = json.loads(path.read_text(encoding="utf-8"))["last_attempt"].get("llm_calls_failed_by_stage") or {}
+        technical += [f"{path.stem}: no answer in the stage {stage}" for stage in calls if stage != "extraction"]
+    if technical:
+        raise RuntimeError(f"incomplete, {len(technical)} technical failure(s): {technical[0][:300]}")
+    return len(failed)
+
+
 def run_one(folder: Path, name: str, inputs: dict[str, Path], part: str) -> dict[str, Any]:
     servers, kind, settings = RUNS[name]
     config, log = write_config(folder, servers, settings, kind == "weeks"), folder / "log.txt"
     started = time.monotonic()
     if kind == "weeks":
         weeks = sorted(path for path in (inputs["weeks"] / "weeks").iterdir() if path.is_dir())
+        unread = 0
         for week in weeks:
             if not (folder / "weeks" / week.name / "relations.json").exists():
                 schain("update", "--config", str(config), "--no-save", "--as-of", week.name,
                        "--input", str(week.resolve()), log=log)
+                unread = unread_texts(folder, None)     # the next weeks build on this one
         from schain.weekly.replay import score_weeks
         scores = score_weeks(inputs["weeks"] / "truth.json", folder / "weeks")
         found = scores.pop("when_found")
-        scores["macro_f1_when_found"] = found["macro_f1"]
+        scores.update(macro_f1_when_found=found["macro_f1"], texts_not_read=unread)
     else:
         from schain.validation.labelled import evaluate_labels_file
         gold, source = labelled(kind, inputs)
@@ -209,25 +305,30 @@ def run_one(folder: Path, name: str, inputs: dict[str, Path], part: str) -> dict
             baseline(config, texts, log)
         else:
             schain("ingest", "--config", str(config), "--no-save", "--input", str(texts), log=log)
+        unread = unread_texts(folder, len(list(texts.iterdir())))
         report = evaluate_labels_file(gold, folder / "data/facts.parquet",
                                       folder / "data/edge_support.parquet", split=split)
         (folder / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+        ended = report["events"]["per_status"]["ended"]
         scores = {
             "relation_precision": report["relations"]["precision"],
             "relation_recall": report["relations"]["recall"], "relation_f1": report["relations"]["f1"],
-            "status_accuracy": report["events"]["status_accuracy"],
-            "ended_recall": report["events"]["per_status"]["ended"]["recall"],
-            "ended_precision": report["events"]["per_status"]["ended"]["precision"],
-            "scope_accuracy": report["details"]["scope"]["accuracy"],
+            "status_f1": report["events"]["status"]["f1"], "status_macro_f1": report["events"]["macro_f1"],
+            "ended_precision": ended["precision"], "ended_recall": ended["recall"],
+            "scope_recall": report["scope"]["recall"],
+            "product_f1": report["product"]["f1"], "change_f1": report["change"]["f1"],
             "state_accuracy": report["states"]["accuracy"],
+            "final_ending_precision": report["states"]["ending_precision"],
             "final_ending_recall": report["states"]["ending_recall"],
+            "texts_not_read": unread,
             "characters_read": sum(
                 json.loads(path.read_text(encoding="utf-8"))["extraction_metrics"].get("extraction_characters", 0)
                 for path in (folder / "data/extractions/metrics").glob("*.json")) or None,
         }
-        if settings is NO_CHECK:
-            # An ending needs two readings, so without the second one these say nothing.
-            scores.update({key: None for key in scores if not key.startswith(("relation", "characters"))})
+        if settings is NO_CHECK or name == "zero-shot baseline":
+            # Without a second reading nothing can end, and the baseline knows no time at all.
+            scores.update({key: None for key in scores
+                           if not key.startswith(("relation", "texts", "characters"))})
     return {"name": name, "split": part, "seconds": round(time.monotonic() - started), "scores": scores}
 
 
@@ -324,7 +425,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--renamed", type=Path, default=None,
                         help="texts with invented names, made by scripts/rename_texts.py")
     parser.add_argument("--weeks", type=Path, default=None,
-                        help="synthetic weeks, made by scripts/weekly_experiments.py --texts")
+                        help="synthetic weeks, made by scripts/weekly_experiments.py --texts;\n"
+                             "--final needs another world than the runs before it (--seed)")
     parser.add_argument("--output", type=Path, default=Path("outputs/gpu_day"))
     parser.add_argument("--repeats", type=int, default=1,
                         help="how often each run is done in all; finished ones count")
@@ -347,7 +449,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         kind = RUNS[args.final][1]
         chosen = {args.final, *(COMPARED if kind == "labels" else ())}
         before = {json.loads(path.read_text(encoding="utf-8"))["name"]
-                  for path in args.output.glob("test/*/*/result.json")}
+                  for pattern in ("test/*/*/result.json", "old/test-*/result.json")
+                  for path in args.output.glob(pattern)}
         if other := sorted(name for name in before - chosen if RUNS[name][1] == kind):
             parser.error(f"the test part was already used for {other[0]!r}; choosing again after "
                          "seeing its result would make the test part a second tune part")
@@ -358,6 +461,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     if problems := [problem for kind in sorted(needed) for problem in input_problems(kind, inputs)]:
         parser.error(f"{len(problems)} problem(s) with the input, nothing was started:\n  "
                      + "\n  ".join(problems[:10]))
+    if args.final and kind == "weeks":
+        world = fingerprint(args.final, inputs)["texts"]
+        if any(json.loads(path.read_text(encoding="utf-8"))["texts"] == world
+               for path in args.output.glob("tune/*/*/fingerprint.json")):
+            parser.error("these made-up weeks were already used in the tune part; make a world of its own "
+                         "with scripts/weekly_experiments.py --texts FOLDER --seed 1")
     status = json.loads(LABELS.read_text(encoding="utf-8")).get("status")
     print(f"the input fits the labels; status of the labels: {status}")
     plan: dict[str, list[tuple[str, Path]]] = {}
@@ -367,11 +476,15 @@ def main(argv: Optional[list[str]] = None) -> int:
         if inputs[kind] is None:
             print(f"left out: {name} (no --{kind})")
             continue
+        now = fingerprint(name, inputs)
         for repeat in range(1, args.repeats + 1):
             folder = args.output / part / slug(name) / str(repeat)
-            if (folder / "result.json").exists():
+            differs = changed(folder, now)
+            if (folder / "result.json").exists() and not differs:
                 print(f"done: {name} {repeat}")
             else:
+                if differs:
+                    print(f"again: {name} {repeat}, because of other {', '.join(differs)}")
                 plan.setdefault(servers, []).append((name, folder))
 
     failed = 0
@@ -389,9 +502,12 @@ def main(argv: Optional[list[str]] = None) -> int:
                 for name, folder in runs:
                     waiting -= 1
                     try:
-                        result = run_one(folder, name, inputs, part)
+                        prepare(folder, args.output, now := fingerprint(name, inputs))
+                        result = {**run_one(folder, name, inputs, part), "fingerprint": now}
                     except Exception as error:  # noqa: BLE001 - the other runs must still happen
                         print(f"FAILED {name}: {error}", file=sys.stderr)
+                        if folder.exists():
+                            (folder / "incomplete.txt").write_text(str(error), encoding="utf-8")
                         failed += 1
                         continue
                     # Written last, so an interrupted run is continued next time.
@@ -407,6 +523,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
     results = [json.loads(path.read_text(encoding="utf-8"))
                for path in sorted(args.output.glob("*/*/*/result.json"))]
+    older = []
+    for row in results:
+        now = fingerprint(row["name"], inputs)
+        if RUNS[row["name"]][1] == "weeks":         # the test part has a world of its own
+            now = {key: now[key] for key in ("code", "settings", "models")}
+        if any(row["fingerprint"].get(key) != value for key, value in now.items()):
+            older.append(row)
+    if older:
+        print("left out of the tables, because the code, the models or the input is different now: "
+              + ", ".join(sorted({f"{row['name']} ({row['split']})" for row in older})))
+    results = [row for row in results if row not in older]
     (args.output / "tables.md").write_text(table(results), encoding="utf-8")
     print(f"\ntables: {args.output / 'tables.md'}; {failed} run(s) failed")
     return 1 if failed else 0

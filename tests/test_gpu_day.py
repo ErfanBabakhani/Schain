@@ -128,11 +128,22 @@ def test_final_smoke_and_only(gpu_day, inputs, tmp_path, monkeypatch, capsys):
     # The test part decides once: a second choice after seeing the first one is refused.
     folder = out / "test/both-additions/1"
     folder.mkdir(parents=True)
+    now = gpu_day.fingerprint("both additions", {"labels": inputs[0]})
+    (folder / "fingerprint.json").write_text(json.dumps(now), encoding="utf-8")
     (folder / "result.json").write_text(json.dumps({"name": "both additions"}), encoding="utf-8")
     assert {name for _, name, _ in planned("--final", "both additions")} == set(gpu_day.COMPARED)
     with pytest.raises(SystemExit):
         gpu_day.main([*command, "--final", "unnamed actor"])
     assert "already used" in capsys.readouterr().err
+
+    # The same made-up weeks under the name "test" would be no test.
+    folder = out / "tune/synthetic-weeks/1"
+    folder.mkdir(parents=True)
+    now = gpu_day.fingerprint("synthetic weeks", {"weeks": inputs[1]})
+    (folder / "fingerprint.json").write_text(json.dumps(now), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        gpu_day.main([*command, "--final", "synthetic weeks"])
+    assert "world of its own" in capsys.readouterr().err
 
 
 def test_models_that_do_not_start_leave_the_others(gpu_day, inputs, tmp_path, monkeypatch, capsys):
@@ -143,7 +154,7 @@ def test_models_that_do_not_start_leave_the_others(gpu_day, inputs, tmp_path, mo
         yield
 
     monkeypatch.setattr(gpu_day, "Servers", servers)
-    monkeypatch.setattr(gpu_day, "run_one", lambda folder, name, *a: folder.mkdir(parents=True) or {
+    monkeypatch.setattr(gpu_day, "run_one", lambda folder, name, *a: {
         "name": name, "split": "tune", "seconds": 1, "scores": {"relation_f1": 1}})
     names = ("old model alone", "new model alone")
     monkeypatch.setattr(gpu_day, "RUNS", {name: gpu_day.RUNS[name] for name in names})
@@ -169,8 +180,9 @@ def test_without_a_check_only_relations_are_scored(gpu_day, inputs, tmp_path, mo
     questions = len(asked)
     asked.clear()
     scores = gpu_day.run_one(tmp_path / "b", "new model, no check", sources, "smoke")["scores"]
-    assert scores["relation_f1"] == checked["relation_f1"] == checked["status_accuracy"] == 1
-    assert scores["status_accuracy"] is None and scores["final_ending_recall"] is None
+    assert scores["relation_f1"] == checked["relation_f1"] == checked["status_f1"] == 1
+    assert scores["status_f1"] is None and scores["final_ending_recall"] is None
+    assert scores["texts_not_read"] == 0
     assert len(asked) < questions
 
 
@@ -210,9 +222,64 @@ def test_stop_and_continue(gpu_day, inputs, tmp_path, monkeypatch, capsys):
 
     calls.clear()
     assert gpu_day.main(command) == 0 and calls == []      # nothing is repeated
+    capsys.readouterr()
+
+    # After a change of the labels the old result is kept aside, and the run is done again.
+    # The model is not asked twice for the same prompt.
+    answer = SentenceLLM._answer
+    monkeypatch.setattr(SentenceLLM, "_answer", lambda self, prompt: pytest.fail("asked again")
+                        if "Input text:" in prompt else answer(self, prompt))
+    gold = tmp_path / "labels.json"
+    gold.write_text(gpu_day.LABELS.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    monkeypatch.setattr(gpu_day, "LABELS", gold)
+    assert gpu_day.main(command) == 0 and calls == ["ingest"]
+    assert "again: old model alone 1, because of other labels" in capsys.readouterr().out
+    assert (out / "old/tune-old-model-alone-1-1/result.json").exists()
     monkeypatch.setattr(gpu_day, "schain", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no memory")))
-    assert gpu_day.main([*command, "--final", "synthetic weeks"]) == 1
-    assert "no memory" in capsys.readouterr().err
+    monkeypatch.setattr(gpu_day, "RUNS", {**gpu_day.RUNS, "old model alone": ("old", "labels", {"seeds": {}})})
+    assert gpu_day.main(command) == 1
+    captured = capsys.readouterr()
+    assert "no memory" in captured.err and "old model alone (tune)" not in (out / "tables.md").read_text(encoding="utf-8")
+
+
+def test_a_run_with_lost_texts_gives_no_result(gpu_day, inputs, tmp_path, monkeypatch, capsys):
+    """A server that does not answer is no mistake of the model; an unreadable answer is one."""
+    from neo4j_graphrag.exceptions import LLMGenerationError
+
+    class Broken(SentenceLLM):
+        error = LLMGenerationError("Request timed out.")
+
+        def _answer(self, prompt):
+            if "Input text:" in prompt and "seats" in prompt.rsplit("Input text:", 1)[-1]:
+                raise self.error
+            return super()._answer(prompt)
+
+    @contextlib.contextmanager
+    def servers(group, logs):
+        yield
+
+    gold = json.loads(gpu_day.LABELS.read_text(encoding="utf-8"))
+    for row in gold["documents"]:
+        row.update(split="tune", event_group=row["label"])
+    path = tmp_path / "both.json"
+    path.write_text(json.dumps(gold), encoding="utf-8")
+    llm = Broken()
+    monkeypatch.setattr(gpu_day, "LABELS", path)
+    monkeypatch.setattr(gpu_day, "Servers", servers)
+    monkeypatch.setattr(gpu_day, "schain", lambda *arguments, log: main(list(arguments)))
+    monkeypatch.setattr("schain.__main__.build_llm", lambda config: llm)
+    monkeypatch.setattr("schain.__main__.build_judge_llm", lambda config: None)
+    out = tmp_path / "out"
+    command = ["--texts", str(inputs[0]), "--output", str(out), "--only", "old model alone", "--go"]
+    assert gpu_day.main(command) == 1
+    assert "1 technical failure(s)" in capsys.readouterr().err
+    folder = out / "tune/old-model-alone/1"
+    assert not (folder / "result.json").exists()
+
+    llm.error = LLMGenerationError("invalid JSON in the answer")
+    assert gpu_day.main(command) == 0
+    scores = json.loads((folder / "result.json").read_text(encoding="utf-8"))["scores"]
+    assert (scores["texts_not_read"], scores["relation_recall"]) == (1, .5)
 
 
 def test_every_run_has_its_own_storage_and_models(gpu_day, tmp_path):
@@ -253,21 +320,25 @@ def test_the_baseline_has_no_evidence_and_no_time(tmp_path):
                 text = prompt.rsplit("Text:", 1)[-1]
                 pair = ("Alder", "BRNT") if "ended" in text else (
                     "Alder Forge" if "discs" in text else "Corvin Forge", "Brant Forge")
-                answer = {"relationships": [{"source": pair[0], "type": "suppliesTo", "target": pair[1]},
+                answer = {"entities": [{"name": "Brant Forge", "type": "Company"},
+                                       {"name": "Germany", "type": "Location"}],
+                          "relationships": [{"source": pair[0], "type": "suppliesTo", "target": pair[1]},
+                                            # The model itself says that Germany is no company.
+                                            {"source": "Germany", "type": "suppliesTo", "target": pair[1]},
                                             {"source": pair[0], "type": "produces", "target": "discs"}, "x"]}
             return SimpleNamespace(content=json.dumps(answer))
 
     llm = Reader()
     facts, edges, failed = baseline.run(llm, texts, tmp_path / "cache")
     # Two forms of one company are merged, and a name the model left out stays on its own.
-    assert (len(facts), len(edges), failed, llm.asked) == (3, 2, 0, 4)
+    assert (len(facts), len(edges), failed, llm.asked) == (3, 2, [], 4)
     assert set(edges["supply_state"]) == {"active"} and "company:corvin forge" in set(edges["subject_id"])
     baseline.run(llm, texts, tmp_path / "cache")
     assert llm.asked == 4
     report = evaluate_labels(GOLD, facts, edges)
     assert report["relations"]["recall"] == 1 and report["states"]["accuracy"] == 1
     silent = SimpleNamespace(model_name="silent", invoke=lambda prompt: SimpleNamespace(content='{"a": 1}'))
-    assert baseline.run(silent, texts, tmp_path / "other")[2] == 3
+    assert baseline.run(silent, texts, tmp_path / "other")[2] == ["w01.txt", "w02.txt", "w03.txt"]
 
 
 def test_invented_names_leave_the_labels_valid(inputs, tmp_path, capsys):
@@ -286,6 +357,26 @@ def test_invented_names_leave_the_labels_valid(inputs, tmp_path, capsys):
     alder, brant = labels["entities"]["alder"], labels["entities"]["brant"]
     assert alder["name"] == f"{alder['aliases'][0]} Forge"
     assert brant["aliases"][0].isupper() and len(brant["aliases"][0]) == 3
+
+
+def test_a_short_name_of_two_companies_is_renamed_in_every_text():
+    """"Lomond" is the car maker in one text and the truck maker in another."""
+    names = script("rename_texts")
+    texts = {"w01": "Alder Forge supplies Lomond. LOMOND Cars is glad.", "w02": "Alder Forge supplies Lomond Group. Lomond pays.",
+             "w03": "Alder Forge supplies LMD Metals. Lomond watches, and Alder forge does too."}
+    companies = {"alder": "Alder Forge", "cars": "Lomond Cars", "group": "Lomond Group", "lmd": "LMD Metals"}
+    labels = {"entities": {key: {"name": name} for key, name in companies.items()}, "documents": [
+        {"label": label, "title": text.split(".")[0], "relations": [{"supplier": "alder", "customer": customer, "events": [
+            {"status": "active", "evidence": [text.split(".")[0] + "."]}]}], **({"names": {"Lomond": customer}} if short else {})}
+        for (label, text), customer, short in zip(texts.items(), ("cars", "group", "lmd"), (True, True, False))]}
+    new, renamed, _ = names.rename(labels, texts)
+    everything = json.dumps([new, renamed]).casefold()
+    assert not [word for word in ("lomond", "alder", "lmd") if word in everything.replace('"supplier": "alder"', "")
+                .replace('"customer": "lmd"', "").replace('"alder": {', "").replace('"lmd": {', "")]
+    [car], [truck] = (list(document["names"]) for document in new["documents"][:2])
+    assert car != truck and new["entities"]["cars"]["name"] == f"{car} Cars"
+    assert new["entities"]["group"]["name"] == f"{truck} Group" and f"{truck} pays" in renamed["w02"]
+    assert new["documents"][0]["relations"][0]["events"][0]["evidence"][0] in renamed["w01"]
 
 
 def test_a_renamed_supplier_is_one_relation(tmp_path):

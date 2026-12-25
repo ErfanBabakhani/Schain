@@ -104,6 +104,8 @@ _FORECAST = re.compile(
     r"\b(?:could|might|may|can|likely|expected to|forecast\w*|project(?:ed|ions?)|estimated|"
     r"propos(?:es|ed|al)|model(?:ed|ing)|[Aa]t (?:these|those|current) rates|"
     r"(?<!announced that )(?<!agreed that )would)\b(?! likewise)")
+_WILL = re.compile(r"\bwill (?:be|receive|help|allow|fund|support|add|build|expand|open|replace)\b", re.I)
+_SENTENCES = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 _PLANNED = re.compile(r"\b(?:will|plans? to|scheduled|set to|to be)\b", re.I)
 # Events that change a state which then lasts. A sale, a weekly volume or a market price
 # belongs to its own week; a tariff or a fee stays until it is changed.
@@ -148,7 +150,7 @@ def _named(names: Iterable[str], text: str) -> set[str]:
 
 def _sentence_before(text: str, evidence: str) -> str:
     start = text.casefold().find(evidence.casefold())
-    return re.split(r"(?<=[.!?])\s+(?=[A-Z])", text[:max(start, 0)].strip())[-1]
+    return _SENTENCES.split(text[:max(start, 0)].strip())[-1]
 
 
 def check(
@@ -188,13 +190,17 @@ def check(
         others_say = " ".join(
             sentence for sentence, other in zip(sentences, found)
             if any(other.get(key) != raw.get(key) for key in ("event_type", "timing", "direction")))
-        start, end = _dates(raw, text, own, others_say, written, timing)
+        elsewhere = {sentence.casefold() for sentence in _SENTENCES.split(text)
+                     if _named(places, sentence) - affected}
+        start, end = _dates(raw, text, own, others_say, elsewhere, written, timing)
         if _FORECAST.search(evidence) and not (start and start[0] <= written):
             timing = "forecast"
         elif start and start[0] > published:
             timing = "announced"        # it cannot be in effect before it starts
         elif start and timing == "announced" and not _PLANNED.search(evidence):
             timing = "in_effect"        # "announced the suspension", and its first day is past
+        elif not start and timing == "in_effect" and _WILL.search(evidence):
+            timing = "announced"        # "a grant will be used to" is not yet a new facility
         accepted.append({
             "id": f"{published}-{hashlib.sha256(item['title'].encode()).hexdigest()[:6]}-{number + 1}",
             "title": item["title"], "published": published.isoformat(),
@@ -207,25 +213,34 @@ def check(
             "start": start[0].isoformat() if start else None,
             "end": end[1].isoformat() if end else None,
             "numbers": [str(value) for value in raw.get("numbers") or []
-                        if _words(value).casefold() in evidence.casefold()
+                        if _stands_in(_words(value), evidence)
                         and not _DATE.fullmatch(_words(value))],
             "evidence": evidence,
         })
     return accepted, rejected
 
 
+def _stands_in(value: str, text: str) -> bool:
+    """Whether the figure stands there as such: "2,000" is not in "12,000"."""
+    return bool(value) and re.search(
+        rf"(?<![\w.,]){re.escape(value)}(?!\w|[.,]\d)", text, re.I) is not None
+
+
 def _dates(
-    raw: dict[str, Any], text: str, own: str, others: str, written: date, timing: Optional[str],
+    raw: dict[str, Any], text: str, own: str, others: str, elsewhere: set[str], written: date,
+    timing: Optional[str],
 ) -> tuple[Optional[tuple[date, date]], Optional[tuple[date, date]]]:
     """Start and end of an event. A date stands in its ``own`` sentence or the title; one from
-    elsewhere in the item is kept only if no event of another kind has it in its sentence.
+    elsewhere in the item is kept only if no event of another kind has it in its sentence, and if
+    its sentence names no other place (``elsewhere``), because not every event is extracted.
 
     The nearest year is wrong for a long event: "in effect since March" written in November is
     not next March, and "from January through August" does not end before it starts. Own rule;
     an end that still precedes its start is left out."""
     def belongs(value: Any) -> bool:
         value = _words(value).casefold()
-        return value in own.casefold() or value not in others.casefold()
+        return value in own.casefold() or (value not in others.casefold() and not any(
+            value in sentence for sentence in elsewhere))
 
     start, end = (_period(raw.get(key), text, written) if belongs(raw.get(key)) else None
                   for key in ("start_date", "end_date"))
@@ -297,9 +312,12 @@ def events_of_week(
     """What was known in the graph of ``week``, each event with its ``status``:
 
     new             published since the last graph
+    planned         older, and its first day is still to come
     in_effect       older, has started, and its stated end has not passed
-    no_end_given    older and lasting (``LASTING``), without a stated end: kept until a later
-                    recovery at the same place, or for 90 days as for supply relations
+    no_end_given    older and lasting (``LASTING``), without a stated end: kept for 90 days, as
+                    for supply relations
+    perhaps_over    the same, but a later item reports a recovery at the same place. It may be
+                    the end of something else there: a reopened terminal does not free a canal
 
     Later news and forecasts never enter.
     """
@@ -310,25 +328,29 @@ def events_of_week(
         start, end = event.get("start") or "", event.get("end")
         if previous is None or event["published"] > previous:
             status = "new"
+        elif start > week:
+            status = "planned"
         elif end:
-            status = "in_effect" if start <= week <= end else None
+            status = "in_effect" if week <= end else None
         else:
-            status = "no_end_given" if _lasts(event, week, known) else None
+            status = _open_end(event, week, known)
         if status:
             rows.append({**event, "status": status})
     return rows
 
 
-def _lasts(event: dict[str, Any], week: str, known: list[dict[str, Any]]) -> bool:
+def _open_end(event: dict[str, Any], week: str, known: list[dict[str, Any]]) -> Optional[str]:
     start = event.get("start")
     lasting = event.get("event_type") in LASTING or (
         event.get("event_type") == "cost"
         and _SET_PRICE.search(f"{event['title']} {event.get('evidence')}"))
-    if not lasting or not (start <= week if start else event.get("timing") == "in_effect"):
-        return False
+    if not lasting or not (start or event.get("timing") == "in_effect"):
+        return None
     since = date.fromisoformat(max(event["published"], start or ""))
+    if (date.fromisoformat(week) - since).days > UNDATED_END_DAYS:
+        return None
     recovered = event["event_type"] == "disruption" and any(
         other["event_type"] == "recovery" and other.get("timing") == "in_effect"
         and other["published"] > event["published"]
         and set(other["affected"]) & set(event["affected"]) for other in known)
-    return not recovered and (date.fromisoformat(week) - since).days <= UNDATED_END_DAYS
+    return "perhaps_over" if recovered else "no_end_given"

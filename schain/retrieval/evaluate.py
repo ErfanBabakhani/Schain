@@ -83,7 +83,9 @@ def evidence_recall(
     documents: Iterable[Mapping[str, Any]], settings: Mapping[str, Any],
     policy: Optional[Mapping[str, Any]] = None,
 ) -> dict[str, Any]:
-    found = proofs = events = events_kept = endings = endings_found = read = total = 0
+    """``events_kept`` counts an event with one kept sentence. That sentence may not name both
+    companies, so ``events_complete``, all sentences kept, is the careful lower number."""
+    found = proofs = events = events_kept = complete = endings = endings_found = read = total = 0
     for document in documents:
         text = document["text"]
         chunks = split(text)
@@ -100,10 +102,12 @@ def evidence_recall(
             told = any(here[sentence] for sentence in sentences)
             events += 1
             events_kept += told
+            complete += all(here[sentence] for sentence in sentences)
             endings += ending
             endings_found += ending and told
     return {"proofs": proofs, "recall": found / proofs if proofs else None,
             "events": events, "events_kept": events_kept / events if events else None,
+            "events_complete": complete / events if events else None,
             "endings": endings, "endings_missed": endings - endings_found,
             "share_read": read / total if total else None}
 

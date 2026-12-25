@@ -577,6 +577,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         logger.error("no document could be read; %s failed, see the messages above",
                      summary["documents_failed"])
         return 1
+    if summary.get("documents_failed"):
+        logger.warning("the graph is incomplete: %s document(s) failed; the same command reads them again",
+                       summary["documents_failed"])
     return 0
 
 

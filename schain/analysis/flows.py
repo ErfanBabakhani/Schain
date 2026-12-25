@@ -24,6 +24,12 @@ def _checked(flows: pd.DataFrame) -> pd.DataFrame:
     weight = pd.to_numeric(flows["weight"], errors="coerce")
     if weight.isna().any() or (weight < 0).any():
         raise ValueError("every flow needs a weight that is a number and not negative")
+    # Grouping would leave such a row out without a word, and the shares would be too high.
+    for column in ("origin", *PAIR):
+        empty = flows[column].isna() | flows[column].astype(str).str.strip().eq("")
+        if (empty & (weight > 0)).any():
+            raise ValueError(f"{int((empty & (weight > 0)).sum())} flow(s) without {column}; "
+                             "name them, for example 'not stated'")
     return flows[weight > 0].assign(weight=weight)
 
 

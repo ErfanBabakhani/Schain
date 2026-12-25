@@ -24,7 +24,7 @@ document and the text states or clearly describes the supply.
 **Companies.** One entry in `entities` for each company, with every name that the documents
 use. Names are fixed before any output of SChain is seen. A parent and its subsidiary are two
 companies (Panasonic, Panasonic Energy). A short name that means another company in one
-document only is given there: `"names": {"Volvo": "volvo_group"}`. If the text names the subsidiary, label the
+document only, or a short form of a group name, is given there: `"names": {"Volvo": "volvo_group"}`. If the text names the subsidiary, label the
 subsidiary. A brand stands for its company only if no separate company of that name exists.
 
 ## Events
@@ -61,7 +61,11 @@ publication day. Without a date the field is left out.
 between two companies ends and the text mentions no other business between them, it is `whole`;
 when it ends one of several contracts or orders, `part`.
 
-**Product.** `product`: what is supplied, in the words of the sentence. Left out if not said.
+**Product.** `product`: what is supplied, in the shortest words of the sentence that still say
+which product it is: "cathode material" for "high-nickel cathode material", but "copper foil" and
+not "foil". If two sentences about one event word it differently, both forms are given as a list.
+Left out if no sentence says it; then a product that a run gives is neither right nor wrong. A
+run may give more words than the label, but not fewer: "steel" is not "stainless steel".
 
 **Evidence.** Complete sentences, copied word for word. If one sentence needs another to be
 understood ("The plant also supplied Ford"), the one with the claim is the evidence.
@@ -84,7 +88,8 @@ reading the documents together, not by taking the newest one.
 `entities` and `documents`. A document has `doc_id`, `url`, `title`, `published_at`,
 `category`, `event_group`, `split` and `relations`. The full text stays out of the repository.
 Two reports of the same event share an `event_group` and always stay in the same split:
-`tune` for choosing models and prompts, `test` for the final numbers only.
+`tune` for choosing models and prompts, `test` for the final numbers only. The split is fixed
+before the first comparison of models; what is chosen on `tune` must have examples there.
 
 If two people label the same documents, they do it separately. Their agreement is measured
 before they discuss the differences.

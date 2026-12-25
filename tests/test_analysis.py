@@ -227,6 +227,16 @@ def test_a_flow_without_a_usable_weight_is_an_error(weight):
         flows.concentration(FLOWS.drop(columns="product"))
 
 
+@pytest.mark.parametrize("column", ["origin", "destination", "product"])
+@pytest.mark.parametrize("empty", [None, " "])
+def test_a_flow_without_a_name_is_an_error(column, empty):
+    """Grouping would drop it, and the share of the others would look like all of the trade."""
+    rows = [{"origin": "A", "destination": "B", "product": "corn", "weight": 1}]
+    rows.append({**rows[0], column: empty, "weight": 9})
+    with pytest.raises(ValueError, match=f"without {column}"):
+        flows.summary(pd.DataFrame(rows))
+
+
 def test_analyze_writes_a_report_from_a_graph_file(tmp_path, capsys):
     import json
 
