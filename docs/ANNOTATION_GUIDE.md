@@ -45,7 +45,8 @@ one once, with every sentence that proves it.
 - "Alpha previously supplied Beta" is `ended`: "previously" says that it no longer does.
 - "Alpha supplied Beta from 2015 to 2021" is `ended` with the date 2021.
 - "Alpha supplied Beta in 2020" is `past_only`.
-- A signed contract is `planned_start` until the text says that deliveries began.
+- A signed contract is `planned_start` until the text says that deliveries began. If the text
+  says that supply already runs, a new contract with the same partner is `renewed`.
 - A plan that both companies deny stays in the list with `"change": "denied"`, and the state is
   `contested`.
 - A paused or reduced supply is not an end. Label it `active` and add `"change": "paused"` or
@@ -56,7 +57,9 @@ one once, with every sentence that proves it.
 publication day. Without a date the field is left out.
 
 **Scope.** `whole`: the whole business between the two. `part`: one product, plant or model.
-`unknown`: the text leaves it open. Only for ends and planned ends.
+`unknown`: the text leaves it open. Only for ends and planned ends. When "the supply agreement"
+between two companies ends and the text mentions no other business between them, it is `whole`;
+when it ends one of several contracts or orders, `part`.
 
 **Product.** `product`: what is supplied, in the words of the sentence. Left out if not said.
 
@@ -70,6 +73,10 @@ labelling, never after a run was seen.
 **State.** `state`: what a careful reader would say about the relation on the publication day,
 after reading only this document: `active`, `ending`, `ended`, `planned`, `contested`,
 `uncertain`. Do not work it out with SChain's rules.
+
+A relation in several documents also needs its state after all of them, in `timelines` at the
+top of the file: `{"supplier": "a", "customer": "b", "state": "contested"}`. It is judged by
+reading the documents together, not by taking the newest one.
 
 ## Files and splits
 

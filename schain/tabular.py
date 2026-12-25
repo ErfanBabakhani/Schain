@@ -205,7 +205,8 @@ def table_document(path: Path, rows: pd.DataFrame, default_date: Optional[str]) 
     """The table as a document, one line per row, so that a quote can be looked up."""
     from .documents import make_document
 
-    return make_document("\n".join(rows["line"]), title=path.stem, source_path=str(path),
+    text = "\n".join(rows["line"]) or f"{path.name} is complete and names no supplier."
+    return make_document(text, title=path.stem, source_path=str(path),
                          published_at=max(rows["date"].dropna(), default=None) or default_date)
 
 

@@ -41,8 +41,10 @@ def _plain(text: Any) -> str:
     return " ".join(text_of(text).split())
 
 
-def _sentences(text: str) -> set[str]:
-    return {plain for part in _SENTENCE_END.split(text) if (plain := _plain(part))}
+def _in_order(text: Any) -> list[str]:
+    """The different sentences of a text, in the order of their first appearance."""
+    return list(dict.fromkeys(
+        plain for part in _SENTENCE_END.split(text_of(text)) if (plain := _plain(part))))
 
 
 def _earlier(connection, key: str) -> list[str]:
@@ -64,31 +66,71 @@ def _earlier(connection, key: str) -> list[str]:
 
 def register_version(
     document: dict[str, Any], key: str, config: dict[str, Any], connection, day: date,
-) -> tuple[Optional[dict[str, Any]], Optional[str]]:
-    """The document to read, or None, and the version before it if it replaces one."""
+) -> tuple[Optional[dict[str, Any]], Optional[dict[str, Any]]]:
+    """The document to read, or None, and what a page without new text lost or moved.
+
+    A later version keeps the day it was first given. The page may still show its old date,
+    and reading it again must not move the news back to that date.
+    """
     today, doc_id = day.isoformat(), document["doc_id"]
     earlier = _earlier(connection, key)
-    for old in earlier:
-        if not state.source_versions(connection, key) or old == doc_id:
+    if not state.source_versions(connection, key):
+        for old in earlier:
             state.record_source_version(connection, key, old, today)
     if doc_id in earlier or not earlier:
-        state.record_source_version(connection, key, doc_id, today)
-        return document, None
+        first = not earlier or earlier[0] == doc_id
+        # Versions stored before the day was kept here have it in their document.
+        known = (state.source_version(connection, key, doc_id) or {}).get("published_at") or text_of(
+            (_load_persisted_document(config, doc_id) or {}).get("published_at")) or None
+        state.record_source_version(connection, key, doc_id, today, known or document.get("published_at"))
+        if first:
+            return {**document, "published_at": document.get("published_at") or known}, None
+        return {**document, "published_at": known or document.get("published_at"),
+                "version_of": earlier[0]}, None
     if document.get("content_source") == "title_snippet":
         return None, None       # another headline for a page we have is not a new version
 
     previous = _load_persisted_document(config, earlier[-1]) or {}
-    if "_table" not in document and _sentences(document["text"]) <= _sentences(
-            text_of(previous.get("text"))):
-        return None, None       # only layout changed, or something was removed
+    if "_table" not in document:
+        old, new = _in_order(previous.get("text")), _in_order(document["text"])
+        if set(new) <= set(old):
+            # Only layout changed, or something was removed or moved. Neither is a statement
+            # about a relation, so nothing is read, but the report of the week says it.
+            state.record_source_version(connection, key, doc_id, today, unread=True)
+            seen = state.source_version(connection, key, doc_id)
+            removed = [sentence for sentence in old if sentence not in set(new)]
+            moved = [sentence for sentence in old if sentence in set(new)] != new
+            if seen["first_seen"] != today or not (removed or moved):
+                return None, None
+            return None, {"source": key.split(":", 1)[1], "sentences_removed": removed[:20],
+                          "order_changed": moved}
     published, before = document.get("published_at"), text_of(previous.get("published_at"))
     if not published or (before and published <= before):
         # The page still shows its first date. The change is not older than our last look,
         # and all that is certain is that it was there today.
         published = today
-    state.record_source_version(connection, key, doc_id, today)
+    state.record_source_version(connection, key, doc_id, today, published)
     logger.info("%s has a new version: %s after %s", key, doc_id, earlier[-1])
-    return {**document, "published_at": published, "version_of": earlier[0]}, earlier[-1]
+    return {**document, "published_at": published, "version_of": earlier[0]}, None
+
+
+def list_before(connection, key: str, doc_id: str, day: date) -> Optional[str]:
+    """The last version of a list that was read before this one, if this week compares them.
+
+    The first week in which the new list was read reports the difference, and so does every
+    rerun of that week. A list that could not be read proves nothing about its names.
+    """
+    chain = state.source_versions(connection, key)
+    known = state.source_version(connection, key, doc_id)
+    if known is None or known["compared_on"] not in (None, day.isoformat()) or not _was_read(connection, doc_id):
+        return None
+    before = [old for old in chain[:chain.index(doc_id)] if _was_read(connection, old)]
+    state.set_compared(connection, key, doc_id, day.isoformat())
+    return before[-1] if before else None
+
+
+def _was_read(connection, doc_id: str) -> bool:
+    return state.document_status(connection, doc_id) in (state.RESOLVED, state.COMMITTED)
 
 
 def keep_first_dates(config: dict[str, Any], connection) -> int:

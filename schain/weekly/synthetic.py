@@ -37,6 +37,10 @@ class World:
     doubtful: float = 0.03              # the two models disagree
     part_end_rate: float = 0.002        # one product or plant ends, the relation runs on
     false_ending_rate: float = 0.0005   # corrected in a later report
+    # How often a model turns one status into another, measured on labelled documents:
+    # (("ended", "past_only", 0.1), ...). Without it, "misread" uses the simple pattern below.
+    confusion: tuple[tuple[str, str, float], ...] = ()
+    shared: float = 0.0                 # suppliers that already supply another company
 
 
 @dataclass
@@ -62,7 +66,10 @@ def make_world(world: World, seed: int) -> list[Relation]:
 
 def _relation(world: World, rng: random.Random, number: int) -> Relation:
     # Company 0 is the seed; every company has up to four suppliers.
-    relation = Relation(f"r{number:04d}", f"company {number + 1}", f"company {number // 4}")
+    customer, supplier = number // 4, number + 1
+    if world.shared and number > customer + 1 and rng.random() < world.shared:
+        supplier = rng.randint(customer + 1, number)
+    relation = Relation(f"r{number:04d}", f"company {supplier}", f"company {customer}")
     horizon = world.first_day + timedelta(weeks=world.weeks)
     reports: list[tuple[date, str, Optional[date], str]] = []
 
@@ -132,14 +139,22 @@ def _relation(world: World, rng: random.Random, number: int) -> Relation:
     for index, (day, status, event, scope) in enumerate(sorted(reports, key=lambda r: (r[0], r[1]))):
         if day >= horizon:
             continue
-        chance = rng.random()
-        if chance < world.misread:
+        chance, said = rng.random(), status
+        if world.confusion:
+            for true, read, share in world.confusion:
+                if true == said:
+                    if chance < share:
+                        status = read
+                        break
+                    chance -= share
+        elif chance < world.misread:
             status = "active" if status in ("ended", "planned_end") else rng.choice(["ended", "active"])
         elif chance < world.misread + world.doubtful:
             status = "uncertain"
         relation.claims.append({
             "doc_id": f"{relation.key}-{index}", "published_at": day.isoformat(),
-            "supply_status": status, "judged_scope": scope,
+            # What the report says, and what the models read in it.
+            "said": said, "supply_status": status, "judged_scope": scope,
             "event_start": event.isoformat() if event else None,
             "event_end": event.isoformat() if event else None,
             "event_date": event.isoformat() if event else None})
@@ -168,13 +183,13 @@ def company_name(number: int) -> str:
 def write_report(claim: dict[str, Any], supplier: str, customer: str, item: str = "parts") -> str:
     """One claim as a short text, to test the whole pipeline and not only the rules.
 
-    The text of a misread or doubtful claim is an ordinary one: mistakes are for the models
-    to make.
+    The text tells what was reported, also where the claim was misread: mistakes are for the
+    models to make.
     """
     day = claim.get("event_date")
     when = f"{date.fromisoformat(day):%d %B %Y}" if day else ""
     words = {"on": f" on {when}" if day else "", "from_": f" from {when}" if day else ""}
-    status = claim["supply_status"] if claim["supply_status"] in SENTENCES else "active"
+    status = claim.get("said") or claim["supply_status"]
     body = SENTENCES[status].format(a=supplier, b=customer, item=item, **words)
     if claim.get("judged_scope") == "part" and status == "ended":
         body = (f"{supplier} stopped supplying {customer} with spare {item}{words['on']}. "
@@ -188,6 +203,8 @@ def write_texts(world: World, seed: int, folder: Path, renamed: float = 0.1) -> 
     Some suppliers change their name halfway; one report says so. The truth file is for the
     scorer only and lies outside the week folders.
     """
+    if world.shared:
+        raise ValueError("the texts name each pair of companies once, so world.shared must be 0")
     rng = random.Random(f"texts:{seed}")
     truth, count = [], 0
     for number, relation in enumerate(make_world(world, seed)):
@@ -209,7 +226,9 @@ def write_texts(world: World, seed: int, folder: Path, renamed: float = 0.1) -> 
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
             count += 1
-        truth.append({"supplier_names": names, "customer": customer, "item": item, "periods": [
+        truth.append({"supplier_names": names, "customer": customer, "item": item,
+                      "first_reported": min((c["published_at"] for c in relation.claims), default=None),
+                      "periods": [
             [start.isoformat(), end.isoformat() if end else None] for start, end in relation.spells]})
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "truth.json").write_text(json.dumps(

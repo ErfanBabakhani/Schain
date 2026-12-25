@@ -20,7 +20,7 @@ from ..checkpoint import atomic_write_parquet
 from ..config import storage_path
 from .products import relation_state
 from .temporal import (
-    DEFAULT_EXPANDABLE_STATES, STATE_COLUMNS, as_of_date, observed_on, text_of,
+    DEFAULT_EXPANDABLE_STATES, STATE_COLUMNS, UNDATED_END_DAYS, as_of_date, day_of, observed_on, text_of,
 )
 
 logger = logging.getLogger(__name__)
@@ -281,6 +281,27 @@ def assign_quality_status(
     return status, eligible, reason, rejection
 
 
+def visible_facts(facts: pd.DataFrame, config: dict[str, Any]) -> pd.DataFrame:
+    """The facts that were known on ``temporal.as_of``; all of them when no day is set.
+
+    Everything about a past day is computed from these, so that neither a state nor a count
+    of sources contains later news.
+    """
+    settings = config.get("temporal") or {}
+    if facts is None or facts.empty or settings.get("as_of") is None:
+        return facts
+    as_of, by_observation = as_of_date(config), settings.get("known_by") == "observed"
+
+    def known(row: dict[str, Any]) -> bool:
+        seen, published = observed_on(row), day_of(row.get("published_at"))
+        if by_observation and seen and seen > as_of:
+            return False
+        day = published or seen
+        return day is None or day <= as_of
+
+    return facts[[known(row) for row in facts.to_dict("records")]]
+
+
 def aggregate_edge_support(
     facts: pd.DataFrame,
     *,
@@ -289,6 +310,7 @@ def aggregate_edge_support(
 ) -> pd.DataFrame:
     """Build/refresh edge_support rows from accepted facts."""
     contradicting_edge_keys = contradicting_edge_keys or set()
+    facts = visible_facts(facts, config)
     as_of = as_of_date(config)
     expandable_states = (config.get("temporal") or {}).get(
         "expandable_states", DEFAULT_EXPANDABLE_STATES)
@@ -296,7 +318,6 @@ def aggregate_edge_support(
         return pd.DataFrame(columns=EDGE_SUPPORT_COLUMNS)
 
     rows_out: list[dict[str, Any]] = []
-    by_observation = (config.get("temporal") or {}).get("known_by") == "observed"
     for key, group_rows in _group_evidence(facts).items():
         sample = group_rows[0]
         doc_ids = {
@@ -345,9 +366,8 @@ def aggregate_edge_support(
             status, eligible, rejection = "contested", False, "contested"
         state = dict.fromkeys(STATE_COLUMNS)
         if sample.get("relation") == "suppliesTo":
-            state = relation_state([
-                row for row in group_rows
-                if not by_observation or (observed_on(row) or as_of) <= as_of], as_of)
+            state = relation_state(group_rows, as_of, (config.get("temporal") or {}).get(
+                "undated_end_days", UNDATED_END_DAYS))
             frontier_reason["supply_state"] = state["supply_state"]
             if eligible and state["supply_state"] not in expandable_states:
                 eligible, rejection = False, f"supply_{state['supply_state']}"

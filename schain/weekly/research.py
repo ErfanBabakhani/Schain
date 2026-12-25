@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import date
 from typing import Any, Iterable, Mapping, Optional
 
-# An ended relation is looked at again only when a new text mentions it.
+# Ended relations are ranked on their own: a small part of the searches asks for a restart.
 SEARCHED_STATES = ("active", "ending", "planned", "contested", "uncertain")
 PARTS = ("staleness", "importance", "conflict", "few_sources")
 
@@ -58,14 +58,14 @@ def importance(relations: list[dict[str, Any]], seeds: Iterable[str]) -> dict[st
 
 def rank_relations(
     relations: Iterable[dict[str, Any]], day: date, *, seeds: Iterable[str] = (),
-    checked: Mapping[str, date] = {},
+    checked: Mapping[str, date] = {}, states: Iterable[str] = SEARCHED_STATES,
 ) -> list[dict[str, Any]]:
     """The relations worth a search, most urgent first, each with its four ranks.
 
     ``checked`` holds the day of the last search of a relation. A search that found nothing
     is no confirmation, but it sends the relation back in the queue.
     """
-    rows = sorted((row for row in relations if row["supply_state"] in SEARCHED_STATES),
+    rows = sorted((row for row in relations if row["supply_state"] in states),
                   key=lambda row: row["edge_key"])
     if not rows:
         return []
@@ -87,6 +87,15 @@ def rank_relations(
                "priority_parts": {part: round(parts[part][i], 3) for part in PARTS}}
               for i, row in enumerate(rows)]
     return sorted(scored, key=lambda row: (-row["priority"], row["edge_key"]))
+
+
+def oldest_first(relations: Iterable[dict[str, Any]], day: date, **options: Any) -> list[dict[str, Any]]:
+    """One of the four ranks alone: what nobody has confirmed or looked at for longest."""
+    return sorted(rank_relations(relations, day, **options),
+                  key=lambda row: -row["priority_parts"]["staleness"])
+
+
+ORDERS = {"priority": rank_relations, "oldest": oldest_first}
 
 
 def gaps_first(

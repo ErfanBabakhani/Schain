@@ -123,6 +123,8 @@ def run_one(folder: Path, name: str, inputs: dict[str, Path], split: str) -> dic
                        "--input", str(week.resolve()), log=log)
         from schain.weekly.replay import score_weeks
         scores = score_weeks(inputs["weeks"] / "truth.json", folder / "weeks")
+        found = scores.pop("when_found")
+        scores["macro_f1_when_found"] = found["macro_f1"]
     else:
         schain("ingest", "--config", str(config), "--no-save", "--input",
                str((inputs[kind] / "texts" if kind == "long" else inputs[kind]).resolve()), log=log)
@@ -137,6 +139,8 @@ def run_one(folder: Path, name: str, inputs: dict[str, Path], split: str) -> dic
             "status_accuracy": report["events"]["status_accuracy"],
             "ended_recall": report["events"]["per_status"]["ended"]["recall"],
             "ended_precision": report["events"]["per_status"]["ended"]["precision"],
+            "scope_accuracy": report["details"]["scope"]["accuracy"],
+            "final_ending_recall": report["states"]["ending_recall"],
             "characters_read": sum(
                 json.loads(path.read_text(encoding="utf-8"))["extraction_metrics"].get("extraction_characters", 0)
                 for path in (folder / "data/extractions/metrics").glob("*.json")) or None,

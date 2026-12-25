@@ -86,6 +86,8 @@ _RESUMES = re.compile(
     r"(?:agreement|contract|deal))\b", re.I)
 # Conclusions that rest on something no source has confirmed.
 _REVIEW_REASONS = {"renewal_date_passed", "agreement_in_same_report"}
+# An announced end without a date is trusted this long; own rule, see temporal.undated_end_days.
+UNDATED_END_DAYS = 90
 _AGO = re.compile(r"\b(\d+|an?)\s+(hour|day|week|month|year)s?\s+ago\b", re.I)
 
 
@@ -235,7 +237,7 @@ def publication_date(value: Any, retrieved_at: Any = None) -> Optional[str]:
         return period[0].isoformat() if period else None
     match = _AGO.search(text)
     if match:
-        anchor = _date(retrieved_at)
+        anchor = day_of(retrieved_at)
         if anchor is None:
             return None
         count = 1 if match[1].casefold().startswith("a") else int(match[1])
@@ -279,6 +281,22 @@ def format_period(period: Optional[Period]) -> Optional[str]:
     if (first, last) == _months(first.year, first.month, 1):
         return first.isoformat()[:7]
     return f"{first.isoformat()}/{last.isoformat()}"
+
+
+def stored_period(text: Any) -> Optional[Period]:
+    """The period that :func:`format_period` wrote."""
+    first, _, last = text_of(text).partition("/")
+    parts = first.split("-")
+    try:
+        if last:
+            return date.fromisoformat(first), date.fromisoformat(last)
+        if len(parts) == 3:
+            return date.fromisoformat(first), date.fromisoformat(first)
+        if len(parts) == 2:
+            return _months(int(parts[0]), int(parts[1]), 1)
+        return date(int(first), 1, 1), date(int(first), 12, 31)
+    except ValueError:
+        return None
 
 
 # --- one fact ------------------------------------------------------------------------
@@ -330,10 +348,10 @@ class _Claim:
 
     def __init__(self, row: dict[str, Any], as_of: date) -> None:
         self.doc_id = text_of(row.get("doc_id"))
-        self.published = _date(row.get("published_at"))
+        self.published = day_of(row.get("published_at"))
         # When we could first have known this; decides visibility in a past snapshot.
         self.known_on = self.published or observed_on(row)
-        start, end = _date(row.get("event_start")), _date(row.get("event_end"))
+        start, end = day_of(row.get("event_start")), day_of(row.get("event_end"))
         self.event: Optional[Period] = (start, end) if start and end else None
         # "part" (one contract or site), "product", "unknown" or the whole relation.
         # Older facts have no scope.
@@ -372,6 +390,11 @@ class _Claim:
         return min(days) if days else None
 
     @property
+    def resumes_later(self) -> bool:
+        """"Will resume supplying in 2027": unlike an extension, nothing runs until then."""
+        return self.status == "renewed" and self.in_future and self.says_again
+
+    @property
     def open_on(self) -> Optional[date]:
         """The day from which this open claim shows supply going on."""
         if self.status in ("started", "renewed") and self.event:
@@ -379,12 +402,18 @@ class _Claim:
         return self.published
 
 
-def supply_state(rows: Iterable[dict[str, Any]], as_of: Optional[date] = None) -> dict[str, Any]:
+def supply_state(
+    rows: Iterable[dict[str, Any]], as_of: Optional[date] = None,
+    undated_end_days: Optional[int] = UNDATED_END_DAYS,
+) -> dict[str, Any]:
     """State of one supplier -> customer relation on ``as_of``, from all of its facts.
 
     The last ending of the whole relation is found first. Without one, or after a restart,
     the remaining claims are read as one open period. So a second plan, ending or restart
     follows the same rules as the first.
+
+    ``undated_end_days`` after "will stop supplying" without a date, the relation is no
+    longer called ending but uncertain; None keeps it ending until other news comes.
     """
     as_of = as_of or datetime.now(timezone.utc).date()
     claims = [_Claim(row, as_of) for row in rows]
@@ -395,9 +424,9 @@ def supply_state(rows: Iterable[dict[str, Any]], as_of: Optional[date] = None) -
     opened = [claim for claim in claims if claim.status in OPEN]
     endings, doubts = _endings(claims)
     if endings:
-        state, reason, end = _after_ending(claims, endings, as_of)
+        state, reason, end = _after_ending(claims, endings, as_of, undated_end_days)
     else:
-        state, reason, end = _open_period(claims, as_of)
+        state, reason, end = _open_period(claims, as_of, undated_end_days)
 
     confirmed = max((claim.published for claim in opened if claim.published), default=None)
     # After a restart only the new period counts.
@@ -456,7 +485,9 @@ def _latest_event(claims) -> Optional[Period]:
                key=lambda period: (period[1], period[0]), default=None)
 
 
-def _after_ending(claims, endings, as_of: date) -> tuple[str, str, Optional[Period]]:
+def _after_ending(
+    claims, endings, as_of: date, undated_end_days: Optional[int],
+) -> tuple[str, str, Optional[Period]]:
     """State, reason and the date of the end (or of the planned start)."""
     closing = max(endings, key=lambda claim: (
         claim.ended_by or date.min, claim.published or date.min))
@@ -504,7 +535,7 @@ def _after_ending(claims, endings, as_of: date) -> tuple[str, str, Optional[Peri
                 and after(claim.published or (claim.event and claim.event[1])))
             or (claim.status == NOT_LISTED and after(claim.published))
         ]
-        state, reason, plan = _open_period(current, as_of)
+        state, reason, plan = _open_period(current, as_of, undated_end_days)
         return state, "resumed_after_end" if reason == "supply_stated" else reason, plan
 
     ending_docs = {claim.doc_id for claim in claims if claim.status in CLOSED}
@@ -538,7 +569,9 @@ def _after_ending(claims, endings, as_of: date) -> tuple[str, str, Optional[Peri
     return "ended", "explicit_ending", end
 
 
-def _open_period(claims, as_of: date) -> tuple[str, str, Optional[Period]]:
+def _open_period(
+    claims, as_of: date, undated_end_days: Optional[int],
+) -> tuple[str, str, Optional[Period]]:
     """State of a relation, or of its new period, that has not ended as a whole."""
     opened = [claim for claim in claims if claim.status in OPEN]
     plans = [claim for claim in claims if claim.status == "planned_end" and claim.whole]
@@ -558,6 +591,9 @@ def _open_period(claims, as_of: date) -> tuple[str, str, Optional[Period]]:
             claim for claim in opened
             if overdue and claim.open_on and last < claim.open_on <= as_of]
         if not cancelled:
+            if last is None and undated_end_days is not None and plan.published and (
+                    as_of - plan.published).days > undated_end_days:
+                return "uncertain", "planned_end_undated", None
             if not reopened:
                 return ("uncertain", "planned_end_passed", plan.event) if overdue else (
                     "ending", "planned_end", plan.event)
@@ -567,14 +603,14 @@ def _open_period(claims, as_of: date) -> tuple[str, str, Optional[Period]]:
                    if claim.status == NOT_LISTED and claim.published), default=None)
     if missing and not any(claim.published and claim.published >= missing for claim in opened):
         return "uncertain", "missing_from_complete_list", None
-    if opened:
+    if any(not claim.resumes_later for claim in opened):
         return "active", "supply_stated", None
     partial = [claim for claim in claims if claim.status == "planned_end" and not claim.whole]
     # "Will stop supplying" says that something is supplied until then, whatever the scope.
     if any(claim.event is None or as_of <= claim.event[1] for claim in partial):
         part = any(claim.scope in ("part", "product") for claim in partial)
         return "active", "only_part_ending" if part else "ending_scope_unknown", None
-    planned = [claim for claim in claims if claim.status == "planned_start"]
+    planned = [claim for claim in claims if claim.status == "planned_start" or claim.resumes_later]
     if planned:
         return "planned", "agreed_not_started", _latest_event(planned)
     if any(claim.status == "past_only" and claim.whole for claim in claims):
@@ -588,7 +624,7 @@ def _open_period(claims, as_of: date) -> tuple[str, str, Optional[Period]]:
 
 def observed_on(row: dict[str, Any]) -> Optional[date]:
     """The day this evidence first reached SChain."""
-    return _date(row.get("observed_on")) or _date(row.get("extracted_at"))
+    return day_of(row.get("observed_on")) or day_of(row.get("extracted_at"))
 
 
 def as_of_date(config: Optional[dict[str, Any]]) -> date:
@@ -596,7 +632,7 @@ def as_of_date(config: Optional[dict[str, Any]]) -> date:
     value = ((config or {}).get("temporal") or {}).get("as_of")
     if value is None:
         return datetime.now(timezone.utc).date()
-    day = _date(value)
+    day = day_of(value)
     if day is None:
         raise ValueError(f"temporal.as_of must be a day like 2026-12-31, not {value!r}")
     return day
@@ -617,7 +653,7 @@ def text_of(value: Any) -> str:
     return str(value).strip()
 
 
-def _date(value: Any) -> Optional[date]:
+def day_of(value: Any) -> Optional[date]:
     if isinstance(value, datetime):
         return value.date()
     if isinstance(value, date):

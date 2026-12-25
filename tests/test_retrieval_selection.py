@@ -71,7 +71,8 @@ def test_bm25_prefers_rare_words_and_short_chunks():
 
 
 def test_the_check_before_a_model_runs():
-    short = [{"name": str(i), "text": f"{CUE} Number {i}.", "proofs": [(CUE, True)]} for i in range(4)]
+    short = [{"name": str(i), "text": f"{CUE} Number {i}.", "proofs": [(CUE, True)],
+              "events": [((CUE,), True)]} for i in range(4)]
     assert len(join_documents(short, 2, 0)) == 2
     buried = bury_documents(short, [
         f"On day {day} " + "it rained on the hills. " * 8 + "\n" for day in range(300)], 30000, 0)
@@ -79,8 +80,17 @@ def test_the_check_before_a_model_runs():
     policy = load_relation_evidence(None)
     full, chosen = (evidence_recall(buried, s, policy) for s in ({"method": "all"}, settings))
     assert full["recall"] == chosen["recall"] == 1 and chosen["share_read"] < .35
-    assert verdict(chosen, full)["may_be_tried_with_the_model"]
-    assert not verdict({**chosen, "endings_missed": 1}, full)["may_be_tried_with_the_model"]
+    assert verdict([chosen], [full])["may_be_tried_with_the_model"]
+    # Each set is compared with the full reading of the same set, so one miss cannot hide.
+    worse, unlucky = {**chosen, "endings_missed": 1}, {**full, "endings_missed": 1}
+    assert not verdict([chosen, worse], [unlucky, full])["misses_no_ending"]
+
+
+def test_an_event_with_one_sentence_left_is_still_told():
+    texts = [{"name": "d", "text": CUE + " x" * 3000, "proofs": [(CUE, True), ("Not in the text.", True)],
+              "events": [((CUE, "Not in the text."), True)]}]
+    result = evidence_recall(texts, {"method": "all"})
+    assert (result["recall"], result["events_kept"], result["endings_missed"]) == (.5, 1, 0)
 
 
 def test_only_the_chosen_chunks_reach_the_model(ingest_config, ontology):

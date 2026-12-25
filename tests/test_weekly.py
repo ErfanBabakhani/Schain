@@ -139,18 +139,63 @@ def test_a_changed_page_with_its_first_date_counts_from_the_day_it_was_seen(conf
     week(config, db, ontology, "2026-11-05", docs)
     write(docs, "page.txt", "2026-11-02", ENDED)
     week(config, db, ontology, "2026-12-10", docs)
-    facts = pd.read_parquet(storage_path(config, "extracted_facts"))
-    assert dict(zip(facts.supply_status, facts.published_at)) == {
-        "active": "2026-11-02", "ended": "2026-12-10"}
-    assert alpha(config).supply_state == "ended"
+    # Reading the same page again, in this week or a later one, must not move the news back.
+    for day in (None, "2026-12-10", "2026-12-17"):
+        if day:
+            week(config, db, ontology, day, docs)
+        facts = pd.read_parquet(storage_path(config, "extracted_facts"))
+        assert dict(zip(facts.supply_status, facts.published_at)) == {
+            "active": "2026-11-02", "ended": "2026-12-10"}
+        assert alpha(config).supply_state == "ended"
 
 
-def test_new_layout_is_not_a_new_version(config, db, ontology, docs):
-    write(docs, "page.txt", "2026-11-02", SUPPLIES, OTHER)
+def test_a_page_without_a_new_sentence_is_reported_and_not_read(config, db, ontology, docs):
+    write(docs, "page.txt", "2026-11-02", "Suppliers:", SUPPLIES, "Former:", OTHER)
     week(config, db, ontology, "2026-11-05", docs)
-    write(docs, "page.txt", "2026-11-02", OTHER, SUPPLIES)
-    _, _, llm = week(config, db, ontology, "2026-12-10", docs)
-    assert llm.prompts == []
+    write(docs, "page.txt", "2026-11-02", "Former:", SUPPLIES)
+    notes = []
+    for day in ("2026-12-10", "2026-12-10", "2026-12-17"):
+        _, changes, llm = week(config, db, ontology, day, docs)
+        assert llm.prompts == [] and changes["changed_relations"] == []
+        notes.append(changes["pages_without_new_text"])
+    assert notes[0] == notes[1] == [
+        {"source": "page.txt", "sentences_removed": ["Suppliers:", OTHER], "order_changed": True}]
+    assert notes[2] == []       # last week's news
+
+
+def supplier_list(docs, *names, complete=True):
+    (docs / "list.csv.columns.yaml").write_text(
+        yaml.safe_dump({"supplier": "from", "customer": "to", "complete": complete}), encoding="utf-8")
+    (docs / "list.csv").write_text(
+        "from,to\n" + "".join(f"{name},BMW AG\n" for name in names), encoding="utf-8")
+
+
+def test_the_last_supplier_can_leave_a_complete_list(config, db, ontology, docs):
+    supplier_list(docs, "Alpha Ltd")
+    week(config, db, ontology, "2026-12-03", docs)
+    supplier_list(docs)
+    for day, missing in (("2026-12-10", 1), ("2026-12-10", 1), ("2026-12-17", 0)):
+        summary, changes, _ = week(config, db, ontology, day, docs)
+        assert summary["documents_failed"] == 0
+        assert len(changes["missing_from_lists"]) == missing        # a rerun gives the same report
+        assert alpha(config).supply_state == "uncertain"
+    supplier_list(docs, complete=False)
+    (docs / "list.csv").write_text("from,to\n,\n", encoding="utf-8")
+    assert week(config, db, ontology, "2026-12-24", docs)[0]["documents_failed"] == 1
+
+
+def test_a_list_that_could_not_be_read_proves_nothing(config, db, ontology, docs, monkeypatch):
+    supplier_list(docs, "Alpha Ltd", "Beta Ltd")
+    week(config, db, ontology, "2026-12-03", docs)
+    supplier_list(docs, "Beta Ltd")
+    with monkeypatch.context() as patch:
+        patch.setattr("schain.ingest.process_table", lambda *args, **kwargs: 1 / 0)
+        summary, changes, _ = week(config, db, ontology, "2026-12-10", docs)
+    assert summary["documents_failed"] == 1 and changes["missing_from_lists"] == []
+    assert alpha(config).supply_state == "active"
+    # The week in which it is read at last reports what is gone.
+    _, changes, _ = week(config, db, ontology, "2026-12-17", docs)
+    assert [row["supplier"] for row in changes["missing_from_lists"]] == ["Alpha Ltd"]
 
 
 @pytest.mark.parametrize("complete, expected", [(False, "active"), (True, "uncertain")])
@@ -178,6 +223,22 @@ def test_the_graph_of_a_past_day_by_publication_or_by_observation(config, db, on
     config["temporal"]["known_by"] = "observed"
     _, changes, _ = week(config, db, ontology, "2026-11-05")
     assert changes["new_relations"] == []           # but nobody here had read it
+
+
+@pytest.mark.parametrize("known_by", ["published", "observed"])
+def test_a_past_week_counts_only_the_sources_of_its_time(config, db, ontology, docs, known_by):
+    config["temporal"]["known_by"] = known_by
+    write(docs, "a.txt", "2026-11-30", SUPPLIES)
+    week(config, db, ontology, "2026-12-03", docs)
+    write(docs, "b.txt", "2026-12-08", SUPPLIES, "More.")
+    write(docs, "c.txt", "2026-12-08", OTHER)
+    week(config, db, ontology, "2026-12-10", docs)
+    assert alpha(config).document_count == 2
+    week(config, db, ontology, "2026-12-04")
+    assert alpha(config).document_count == 1
+    graph = json.loads((storage_path(config, "state_db").parents[1] / "weeks/2026-12-04/graph.json")
+                       .read_text(encoding="utf-8"))
+    assert [edge["source"] for edge in graph["edges"]] == [alpha(config).subject_id]
 
 
 # --- the search for known relations ---------------------------------------------------
@@ -257,6 +318,7 @@ def test_stale_and_doubtful_relations_come_first_and_a_check_sends_them_back():
     assert [r["edge_key"] for r in rank_relations(rows, day)] == ["doubt", "stale", "fresh"]
     later = rank_relations(rows, day, checked={"stale": date(2026, 12, 17)})
     assert later[-1]["edge_key"] == "stale"
+    assert [r["edge_key"] for r in rank_relations(rows, day, states=("ended",))] == ["gone"]
 
 
 def test_gaps_are_stale_relations_and_then_single_sources():
@@ -296,6 +358,24 @@ def test_rules_differ_where_they_should():
     assert not any(rule(ended, date(2025, 1, 1)) for rule in RULES.values())   # nothing is known yet
 
 
+def test_a_real_stop_replaces_the_announced_one_in_every_rule():
+    early = [claim("active", "2025-01-01"), claim("planned_end", "2025-02-01", event_end="2025-06-01"),
+             claim("ended", "2025-03-01", event_end="2025-02-28")]
+    undated = [claim("active", "2025-01-01"), claim("planned_end", "2025-01-05")]
+    for name in ("Graphiti-inspired", "ATOM-inspired", "SChain"):
+        assert not RULES[name](early, date(2025, 3, 5)), name
+        assert RULES[name](undated, date(2025, 1, 15)), name
+    for name in ("Graphiti-inspired, 90 days", "ATOM-inspired, 90 days", "SChain"):
+        assert not RULES[name](undated, date(2025, 6, 1)), name
+
+
+def test_a_misread_report_keeps_its_own_text():
+    world = World(relations=60, weeks=52, confusion=(("active", "ended", 1.0),))
+    claims = [c for item in make_world(world, 0) for c in item.claims if c["said"] == "active"]
+    assert claims and {c["supply_status"] for c in claims} == {"ended"}
+    assert "stopped" not in write_report(claims[0], "A", "B")
+
+
 def test_the_world_is_repeatable_and_its_truth_is_consistent():
     world = World(relations=60, weeks=52)
     relations = make_world(world, 3)
@@ -329,7 +409,7 @@ def test_no_report_no_answer_and_perfect_reports_are_understood():
 
 def test_both_searches_cost_the_same_and_help():
     result = compare_search(World(relations=40, weeks=40, end_rate=.02), range(1), budget=4)["policies"]
-    assert set(result) == {"targeted search", "random search", "no search"}
+    assert set(result) == {"targeted search", "oldest first", "random search", "no search"}
     assert result["targeted search"]["accuracy"]["mean"] >= result["no search"]["accuracy"]["mean"]
     assert set(HOLDS) == set(state_names())
 

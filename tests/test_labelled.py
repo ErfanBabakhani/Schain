@@ -64,6 +64,51 @@ def test_each_mistake_is_counted_in_its_own_place():
     assert result["per_category"]["none"]["found"] == 1
 
 
+def test_a_relation_that_was_not_found_lowers_the_final_recall():
+    labels = copy.deepcopy(LABELS)
+    labels["documents"][1]["relations"][0].update(state="ended")
+    edges = [{"relation": "suppliesTo", "subject_name": "Alpha", "object_name": "Zeta", "supply_state": "ended"}]
+    states = evaluate_labels(labels, RIGHT, edges, repeats=0)["states"]
+    assert (states["ending_recall"], states["ending_recall_if_found"]) == (0.5, 1)
+    assert (states["accuracy"], states["accuracy_if_found"], states["coverage"]) == (0.5, 1, 0.5)
+
+
+def test_documents_that_disagree_need_a_timeline():
+    labels = copy.deepcopy(LABELS)
+    labels["documents"][2]["relations"] = [{"supplier": "b", "customer": "z", "state": "ended", "events": [
+        {"status": "ended", "evidence": ["Beta stopped."]}]}]
+    edges = [{"relation": "suppliesTo", "subject_name": "Beta", "object_name": "Zeta", "supply_state": "contested"}]
+    states = evaluate_labels(labels, RIGHT, edges, repeats=0)["states"]
+    assert (states["relations_wanted"], states["left_out_doubtful_or_documents_disagree"]) == (1, 1)
+    labels["timelines"] = [{"supplier": "b", "customer": "z", "state": "contested"}]
+    assert evaluate_labels(labels, RIGHT, edges, repeats=0)["states"]["relations_wanted"] == 2
+    labels["timelines"][0]["state"] = "over"
+    with pytest.raises(ValueError, match="timeline"):
+        load_labels(labels)
+
+
+def test_the_end_of_another_contract_is_another_event():
+    other = fact("d1", "Alpha", "Zeta", "ended", "The order for plant Y was cancelled last year.", "2025-05-01")
+    result = evaluate_labels(LABELS, [RIGHT[0], other], repeats=0)["events"]["per_status"]["ended"]
+    assert (result["right"], result["found"], result["wanted"]) == (0, 1, 1)
+    # Two sentences about one event are one event; another scope is another event.
+    twice = {**RIGHT[1], "evidence": "Alpha stopped on 1 March 2026."}
+    part = {**RIGHT[1], "evidence": "Seats ended too.", "judged_scope": "part"}
+    counted = [evaluate_labels(LABELS, [*RIGHT, extra], repeats=0)["events"]["per_status"]["ended"]["found"]
+               for extra in (twice, part)]
+    assert counted == [1, 2]
+
+
+def test_scope_product_and_change_have_their_own_score():
+    labels = copy.deepcopy(LABELS)
+    labels["documents"][1]["relations"][0]["events"][0].update(product="brake discs", change="paused")
+    found = [{**RIGHT[1], "judged_scope": "part"}, {**RIGHT[2], "supplied_item": "discs", "change": None}]
+    details = evaluate_labels(labels, found, repeats=0)["details"]
+    assert details["scope"] == {"compared": 1, "accuracy": 0, "called_whole_by_mistake": 0}
+    assert details["product"] == {"labelled": 1, "read": 1, "same": 1}
+    assert (details["change"]["wanted"], details["change"]["right"]) == (1, 0)
+
+
 def test_a_year_is_not_compared_by_the_day():
     found = [fact("d1", "Alpha", "Zeta", "started", "Alpha has supplied Zeta since 2019.", "2019-06-03")]
     dates = evaluate_labels(LABELS, found, repeats=0)["dates"]

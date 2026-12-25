@@ -76,7 +76,8 @@ def _load_input(
     try:
         if is_table(path):
             rows, mapping, problems = read_table(path)
-            if rows.empty:
+            # A list that is declared complete may be empty: the last supplier is gone.
+            if rows.empty and (problems["rows"] or not mapping.get("complete")):
                 raise ValueError("no row names both a supplier and a customer")
             document = table_document(path, rows, default_date)
             document["_table"] = (rows, mapping)

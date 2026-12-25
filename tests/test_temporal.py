@@ -168,6 +168,25 @@ def test_a_planned_end_is_active_until_then_and_uncertain_afterwards():
     assert state_of(plan, ended, as_of=date(2027, 3, 1)) == "ended"
 
 
+def test_an_announced_end_without_a_date_becomes_uncertain_after_a_while():
+    rows = [said("active", "2026-01-01"), said("planned_end", "2026-02-01", doc="d2")]
+    states = {day: supply_state(rows, date.fromisoformat(day))["supply_state"]
+              for day in ("2026-02-02", "2026-05-02", "2026-05-03")}
+    assert states == {"2026-02-02": "ending", "2026-05-02": "ending", "2026-05-03": "uncertain"}
+    assert supply_state(rows, date(2030, 1, 1), None)["supply_state"] == "ending"
+    # Newer news of supply does not cancel the plan, but an extension does.
+    assert supply_state([*rows, said("renewed", "2026-04-01", doc="d3")],
+                        date(2026, 6, 1))["supply_state"] == "active"
+
+
+def test_supply_that_resumes_later_is_not_running_yet():
+    resumes = said("renewed", "2025-01-01", "January 2026", text="A will resume supplying B in January 2026.")
+    extended = said("renewed", "2025-01-01", "January 2026", text="B extended the contract from January 2026.")
+    assert supply_state([resumes], date(2025, 1, 10))["supply_state"] == "planned"
+    # Only a running contract can be extended.
+    assert supply_state([extended], date(2025, 1, 10))["supply_state"] == "active"
+
+
 def test_a_planned_end_of_one_product_leaves_the_relation_active():
     assert state_of(said("planned_end", "2026-12-10", "2027", scope="part")) == "active"
 

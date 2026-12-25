@@ -66,10 +66,20 @@ def test_a_pause_holds_until_normal_supply_is_reported():
 
 
 def test_names_of_one_product():
-    assert _group_items(["cells", "battery cells", "the battery cell"]) == dict.fromkeys(
-        ["cells", "battery cells", "the battery cell"], "battery cells")
-    # "Cells" could be either of two products, so it stays on its own.
-    assert _group_items(["cells", "battery cells", "fuel cells"])["cells"] == "cells"
+    assert _group_items(["steel", "battery cells", "the battery cell"]) == {
+        "steel": "steel", "battery cells": "battery cells", "the battery cell": "battery cells"}
+    # The end of a special kind says nothing about the rest.
+    rows = [said("2026-01-05", item="steel"), said("2026-05-01", "ended", "stainless steel", "product")]
+    assert state(*rows) == ("active", {"steel": "active", "stainless steel": "ended"}, None)
+
+
+def test_an_announced_pause_counts_from_its_first_day():
+    rows = [said("2026-01-01"), said("2026-01-02", change="paused", change_date="2026-03"),
+            said("2026-02-01")]
+    changes = {day: relation_state(rows, date.fromisoformat(day))["change"]
+               for day in ("2026-01-10", "2026-02-28", "2026-03-01")}
+    assert changes == {"2026-01-10": None, "2026-02-28": None, "2026-03-01": "paused"}
+    assert relation_state([*rows, said("2026-04-01")], date(2026, 5, 1))["change"] is None
 
 
 @pytest.mark.parametrize("extracted, judged, expected", [

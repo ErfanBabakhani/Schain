@@ -47,13 +47,16 @@ sent to the internet, and without `--input` no document is needed.
    the input folder and a page by its address. When its text has changed it is read as a new
    version. A sentence that was already in an older version keeps the day of that version, so
    an old page with a new footer cannot confirm a relation again. If the page still shows its
-   first date, new sentences get the day on which we saw them.
+   first date, new sentences get the day on which we saw them, and keep it when the page is
+   read again. A page that only lost or moved sentences is listed in the report and not read.
 2. **Supplier lists.** A pair that is gone from the new version of a list is reported and
    changes nothing. With `complete: true` in the column file it becomes `uncertain`, never
-   `ended`.
+   `ended`, and the list may then be empty. A list that could not be read is not compared.
 3. **Search for known relations** (`--search N`). The N relations that need it most get one
    neutral query and one about an ending. Four ranks count equally: days since the last
-   confirmation or search, place in the network, open doubt, and few sources. The rules on
+   confirmation or search, place in the network, open doubt, and few sources. With
+   `relation_search.order: oldest` only the first one counts. A tenth of the searches asks
+   whether an important ended relation has started again (`ended_share`). The rules on
    private names are those of `HYBRID`, and both names must be public.
 4. **New companies** (`--discover`) continues the search of `EXPAND`.
 5. **The folder of the week** (`outputs/weekly/<day>/`) holds `graph.json`, the resilience
@@ -64,9 +67,11 @@ A week without news changes no relation. Running a week again asks the same sear
 stored results and adds nothing. The day of the event, of the publication (`published_at`) and
 of our first look (`observed_on`) are stored apart: `temporal.known_by: observed` builds the
 graph as it could have been known here, the default as it could have been known to a reader.
+In both cases every number about a past day, also the count of sources, leaves later news out.
 
-`scripts/weekly_experiments.py` compares the temporal rule with six others, and the targeted
-search with a random one, on made-up worlds with a known truth.
+`scripts/weekly_experiments.py` compares the temporal rule with the others in
+`schain/weekly/rules.py`, and the targeted search with "oldest first" and a random choice, on
+made-up worlds with a known truth.
 
 ## Expansion depth
 
@@ -135,7 +140,8 @@ document and the neighbours of a chosen chunk are kept. What was left out is une
 
 `scripts/retrieval_check.py` measures, without a model, how many of the sentences that prove a
 label survive. It may be tried with the model only if it saves 30% of the text, loses at most
-2 points of recall and misses no further ending. Reading half of the text, `bm25` keeps 99% of
+2 points of recall and misses no further ending, each time against the full reading of the same
+texts. An ending is missed when none of its sentences is read. Reading half of the text, `bm25` keeps 99% of
 the proofs when a short report is buried in 40,000 characters about other things, and 53% when
 the whole document is about supply. So it fits annual reports, not news digests. Short documents
 are always read completely.
@@ -210,7 +216,7 @@ complete source sentence, taken from the document by code; the model's own quote
 | State | Meaning |
 |---|---|
 | `active` | supply is stated and no explicit ending outweighs it |
-| `ending` | an end is announced and that day has not passed |
+| `ending` | an end is announced and that day has not passed; without a date, for 90 days (`temporal.undated_end_days`), then `uncertain` |
 | `ended` | a source states the end of the whole relation |
 | `planned` | agreed or selected, deliveries not reported yet |
 | `contested` | sources disagree after an ending |

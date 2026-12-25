@@ -24,7 +24,9 @@ from . import __version__
 from .config import seed_entities, storage_dir, storage_path
 from .documents import normalize_url
 from .kg.facts import FACT_COLUMNS
-from .kg.support import aggregate_edge_support, contextualize_facts, load_document_origins
+from .kg.support import (
+    aggregate_edge_support, contextualize_facts, load_document_origins, visible_facts,
+)
 from .kg.temporal import STATE_COLUMNS, as_of_date
 from .ontology import load_ontology
 
@@ -1172,7 +1174,7 @@ def build_graph_bundle(
     config, run_snapshot = effective_export_config(config)
     ontology = load_ontology(config)
     facts = _load_facts(config)
-    facts = contextualize_facts(facts, load_document_origins(config))
+    facts = visible_facts(contextualize_facts(facts, load_document_origins(config)), config)
     documents = _load_documents(config)
     resolution_aliases = _load_resolution_aliases(config)
     frontier = _load_frontier_tiers(config)

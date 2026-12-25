@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from typing import Any, Callable, Optional
 
 from ..kg.products import relation_state
-from ..kg.temporal import CLOSED, OPEN, UNCERTAIN
+from ..kg.temporal import CLOSED, OPEN, UNCERTAIN, UNDATED_END_DAYS
 from .graphiti_rule import Edge, apply_temporal_invalidation
 
 Claim = dict[str, Any]
@@ -56,6 +56,30 @@ def latest_wins(claims: list[Claim], day: date) -> bool:
     return last["supply_status"] in OPEN
 
 
+def _stops(claims: list[Claim]) -> list[Claim]:
+    """The claims for a rule that knows only "supplies" and "stopped supplying".
+
+    A planned end without a date is not yet a stop, and a plan is replaced by a report that
+    supply really stopped before the planned day.
+    """
+    real = [(claim["published_at"], _day(claim.get("event_end")) or _day(claim["published_at"]))
+            for claim in claims if claim["supply_status"] in CLOSED]
+    return [claim for claim in claims if claim["supply_status"] != "planned_end" or (
+        (end := _day(claim.get("event_end"))) is not None
+        and not any(claim["published_at"] <= said and stopped < end for said, stopped in real))]
+
+
+def _expire_plans(claims: list[Claim], day: date) -> list[Claim]:
+    """Our 90 days for an undated planned end, handed to the other rules as well."""
+    result = []
+    for claim in claims:
+        if claim["supply_status"] == "planned_end" and not claim.get("event_end"):
+            end = (_day(claim["published_at"]) + timedelta(days=UNDATED_END_DAYS)).isoformat()
+            claim = {**claim, "event_start": end, "event_end": end}
+        result.append(claim)
+    return result
+
+
 def graphiti_inspired(claims: list[Claim], day: date) -> bool:
     """Graphiti's own date comparison on edges "supplies" and "stopped supplying".
 
@@ -65,7 +89,7 @@ def graphiti_inspired(claims: list[Claim], day: date) -> bool:
     still open, so that supply can start again.
     """
     edges: list[Edge] = []
-    for claim in _usable(claims, day):
+    for claim in _stops(_usable(claims, day)):
         status = claim["supply_status"]
         if status == "planned_start":
             continue        # "will supply" is not yet the fact "supplies"
@@ -82,17 +106,16 @@ def graphiti_inspired(claims: list[Claim], day: date) -> bool:
 
 
 def atom_inspired(claims: list[Claim], day: date) -> bool:
-    """ATOM's merge: lists of start, end and observation times for one relation.
+    """ATOM's merge: lists of start and end times for one relation.
 
-    ATOM (AuvaLab/itext2kg, commit 840aba2c) keeps the lists and does not say which one
-    counts. The rule on top is ours: the relation holds unless an end is the last time.
+    ATOM (AuvaLab/itext2kg, commit 840aba2c) also lists observation times and does not say
+    which list counts. The rule on top is ours: the relation holds unless an end is the last
+    time.
     """
     starts: list[date] = []
     ends: list[date] = []
-    observed: list[date] = []
-    for claim in _usable(claims, day):
+    for claim in _stops(_usable(claims, day)):
         published, status = _day(claim["published_at"]), claim["supply_status"]
-        observed.append(published)
         start, end = _day(claim.get("event_start")), _day(claim.get("event_end"))
         if status in CLOSED | {"planned_end"}:
             ends.append(end or published)
@@ -105,8 +128,10 @@ def atom_inspired(claims: list[Claim], day: date) -> bool:
     return not ends or bool(starts and max(starts) > max(ends))
 
 
-def schain_state(claims: list[Claim], day: date) -> dict[str, Any]:
-    return relation_state(claims, day)
+def schain_state(
+    claims: list[Claim], day: date, undated_end_days: Optional[int] = UNDATED_END_DAYS,
+) -> dict[str, Any]:
+    return relation_state(claims, day, undated_end_days)
 
 
 # What the pipeline itself does with a state: a contested relation stays in use.
@@ -125,5 +150,7 @@ RULES: dict[str, Callable[[list[Claim], date], bool]] = {
     "latest report wins": latest_wins,
     "Graphiti-inspired": graphiti_inspired,
     "ATOM-inspired": atom_inspired,
+    "Graphiti-inspired, 90 days": lambda claims, day: graphiti_inspired(_expire_plans(claims, day), day),
+    "ATOM-inspired, 90 days": lambda claims, day: atom_inspired(_expire_plans(claims, day), day),
     "SChain": schain,
 }

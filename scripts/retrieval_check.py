@@ -63,7 +63,7 @@ def main() -> int:
         filler = [path.read_text(encoding="utf-8") for path in sorted(args.filler.glob("*.txt"))]
         groups["buried"] = [bury_documents(documents, filler, 40000, seed) for seed in range(args.repeats)]
     for kind, sets in groups.items():
-        full = evidence_recall(sets[0], {"method": "all"}, policy)
+        full = [evidence_recall(group, {"method": "all"}, policy) for group in sets]
         for method, shares in (("all", (1.0,)), ("random", (.2, .3, .5, .7)), ("bm25", (.2, .3, .5, .7))):
             for share in shares:
                 rows = [evidence_recall(group, {
@@ -71,7 +71,7 @@ def main() -> int:
                     for seed, group in enumerate(sets)]
                 mean = {key: statistics.fmean(row[key] for row in rows) for key in rows[0]}
                 report["results"].append({"documents": kind, "method": method, "limit": share, **mean,
-                                          "verdict": verdict(mean, full)})
+                                          "verdict": verdict(rows, full)})
                 print(f"{kind:10} {method:7} {share:5.1f} {mean['share_read']:6.2f} {mean['recall']:7.3f} "
                       f"{mean['endings_missed']:6.1f} of {mean['endings']:.0f}"
                       + ("  passes" if report["results"][-1]["verdict"]["may_be_tried_with_the_model"] else ""))

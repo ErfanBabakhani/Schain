@@ -122,4 +122,10 @@ def test_a_renamed_supplier_is_one_relation(tmp_path):
         (folder / "relations.json").write_text(json.dumps({"k": {
             "supplier": name, "customer": "Brant Forge", "supply_state": state}}), encoding="utf-8")
     result = score_weeks(tmp_path / "truth.json", tmp_path / "weeks")
-    assert (result["accuracy"], result["ending_recall"], result["relations_never_found"]) == (1, 1, 1)
+    assert (result["when_found"]["accuracy"], result["ending_recall"], result["relations_never_found"]) == (1, 1, 1)
+    # The relation that was never found is running in both weeks, so half of all answers are wrong.
+    assert result["accuracy"] == .5
+    (folder / "relations.json").write_text(json.dumps({"k": {
+        "supplier": "Nobody", "customer": "Brant Forge", "supply_state": "active"}}), encoding="utf-8")
+    invented = score_weeks(tmp_path / "truth.json", tmp_path / "weeks")
+    assert invented["relations_invented"] == 1 and invented["accuracy"] < .5

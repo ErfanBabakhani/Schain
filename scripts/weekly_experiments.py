@@ -24,17 +24,19 @@ WORLDS = {
     "quiet endings": {"silent": 0.6},
     "many old texts": {"stale_rate": 0.06},
     "more misreading": {"misread": 0.10, "doubtful": 0.10},
+    "shared suppliers": {"shared": 0.4},
 }
+EVERY_WEEK = ", asked every week"     # the other settings are asked every fourth week
 FIELDS = {
-    "macro_f1": "macro-F1", "accuracy": "accuracy", "ending_recall": "endings found",
-    "false_ending_rate": "false endings", "median_delay_days": "delay (days)",
+    "macro_f1": "macro-F1", "macro_f1_by_importance": "macro-F1 by importance", "accuracy": "accuracy", "ending_recall": "not shown after an end",
+    "ending_named": "endings called ended", "false_ending_rate": "false endings", "median_delay_days": "delay (days)",
     "unsure_share": "not sure", "accuracy_when_sure": "accuracy when sure",
 }
 
 
 def _one(job: tuple[str, str, int, dict]) -> tuple[str, str, int, dict]:
     kind, world, seed, options = job
-    settings = replace(World(), **WORLDS[world])
+    settings = replace(World(), **WORLDS[world.removesuffix(EVERY_WEEK)])
     run = compare_rules if kind == "rules" else compare_search
     return kind, world, seed, run(settings, range(seed, seed + 1), **options)
 
@@ -56,6 +58,7 @@ def main() -> int:
     parser.add_argument("--seeds", type=int, default=20, help="made-up worlds per setting")
     parser.add_argument("--budget", type=int, default=5, help="relations searched per week")
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--only", choices=("rules", "search"), default=None)
     parser.add_argument("--texts", type=Path, default=None, metavar="FOLDER")
     args = parser.parse_args()
     if args.texts:
@@ -67,6 +70,8 @@ def main() -> int:
     jobs = [("rules", world, seed, {}) for world in WORLDS for seed in range(args.seeds)]
     jobs += [("search", world, seed, {"budget": args.budget})
              for world in WORLDS for seed in range(args.seeds)]
+    jobs += [("rules", "base" + EVERY_WEEK, seed, {"step": 1}) for seed in range(args.seeds)]
+    jobs = [job for job in jobs if args.only in (None, job[0])]
     collected: dict[str, dict[str, dict[str, list]]] = {"rules": {}, "search": {}}
     with ProcessPoolExecutor(args.workers) as pool:
         for kind, world, _, result in pool.map(_one, jobs, chunksize=2):
@@ -77,7 +82,9 @@ def main() -> int:
         name: vars(replace(World(), **changes)) for name, changes in WORLDS.items()}}
     page = ["# Which temporal rule, and which search?", "",
             f"Made-up worlds, {args.seeds} per setting; no result here is about real companies.",
-            "The rules are compared on identical claims. They are not the systems they are named after.", ""]
+            "The rules are compared on identical claims. They are not the systems they are named after.",
+            "Our 90 days for an announced end without a date were chosen on this kind of world, in which "
+            "such ends come within 150 days. The rules marked '90 days' get the same limit.", ""]
     for kind, title, ours in (("rules", "Temporal rule", "SChain"),
                               ("search", f"Search for {args.budget} known relations per week", "targeted search")):
         report[kind] = {}

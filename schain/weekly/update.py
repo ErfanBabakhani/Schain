@@ -31,9 +31,11 @@ from ..sources.retrieve import (
     document_kwargs_from_result, enrich_search_results, from_allowed_site, limit_to_sites,
     load_search_results, mentions_entity,
 )
-from .research import rank_relations
+from .research import ORDERS
 from .snapshot import relation_rows, write_week
-from .versions import file_key, keep_first_dates, missing_from_list, register_version, url_key
+from .versions import (
+    file_key, keep_first_dates, list_before, missing_from_list, register_version, url_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +51,8 @@ def run_update(
     settings = config.get("weekly") or {}
     folder = resolve_path(settings.get("output", "outputs/weekly")) / day.isoformat()
     summary: dict[str, Any] = {"as_of": day.isoformat(), "folder": str(folder), "documents_failed": 0}
-    details: dict[str, Any] = {"missing_from_lists": [], "searched": [], "not_searched_private": []}
+    details: dict[str, Any] = {"missing_from_lists": [], "pages_without_new_text": [],
+                               "searched": [], "not_searched_private": []}
 
     _restore_run(config, connection, ontology)
     if input_path is not None:
@@ -116,17 +119,24 @@ def _read_documents(
     def prepare(document: dict[str, Any], path: Path) -> Optional[dict[str, Any]]:
         table = document.get("_table")
         # An undated list describes the week it was handed in. An undated text may be old.
-        document["published_at"] = document.get("published_at") or document_date or (
-            day.isoformat() if table else None)
-        document, previous = register_version(document, file_key(path, target), config, connection, day)
-        if table and previous:
-            lists.append((document, previous, bool(table[1].get("complete"))))
+        key = file_key(path, target)
+        document["published_at"] = document.get("published_at") or document_date
+        if table and not document["published_at"]:
+            known = state.source_version(connection, key, document["doc_id"]) or {}
+            document["published_at"] = known.get("published_at") or day.isoformat()
+        document, note = register_version(document, key, config, connection, day)
+        if note:
+            details["pages_without_new_text"].append(note)
+        if table:
+            lists.append((document, key, bool(table[1].get("complete"))))
         return document
 
     summary = run_ingest(config, connection, llm, ontology, driver, target,
                          checkpoint_manager=checkpoint_manager, judge_llm=judge_llm, prepare=prepare)
-    for document, previous, complete in lists:
-        details["missing_from_lists"] += missing_from_list(config, document, previous, complete)
+    # Only now it is known which lists were read.
+    for document, key, complete in lists:
+        if previous := list_before(connection, key, document["doc_id"], day):
+            details["missing_from_lists"] += missing_from_list(config, document, previous, complete)
     return summary
 
 
@@ -140,7 +150,7 @@ def _seeds(connection) -> list[str]:
 
 def _plan(
     config: dict[str, Any], connection, ontology: dict[str, Any], folder: Path, day: date,
-    searches: int, details: dict[str, Any], rank: Callable = rank_relations,
+    searches: int, details: dict[str, Any], rank: Optional[Callable] = None,
 ) -> list[dict[str, Any]]:
     """The relations to search this week. Kept in a file, so a rerun asks the same ones."""
     path = folder / "searches.json"
@@ -157,10 +167,18 @@ def _plan(
     checked = {key: date.fromisoformat(value) for key, value in
                state.relation_checks(connection, day.isoformat()).items()}
     planned = {item["edge_key"] for item in plan}
-    for row in rank(rows, day, seeds=_seeds(connection), checked=checked):
+    ended, settings = [], config.get("relation_search") or {}
+    if rank is None:
+        rank, share = ORDERS[settings.get("order", "priority")], float(settings.get("ended_share", 0.0))
+        ended = rank(rows, day, seeds=_seeds(connection), checked=checked,
+                     states=("ended",))[:round(searches * share)]
+    queue = rank(rows, day, seeds=_seeds(connection), checked=checked)
+    # The places for ended relations come last, and are given back when there are none.
+    for row in [*queue[:searches - len(ended)], *ended, *queue[searches - len(ended):]]:
         if len(plan) >= searches:
             break
         if row["edge_key"] not in planned:
+            planned.add(row["edge_key"])
             plan.append({key: row[key] for key in (
                 "edge_key", "subject_id", "subject_name", "object_id", "object_name",
                 "supply_state", "priority", "priority_parts")})
@@ -170,7 +188,7 @@ def _plan(
 
 def search_again(
     config, connection, llm, ontology, driver, folder: Path, day: date, searches: int,
-    judge_llm, details: dict[str, Any], rank: Callable = rank_relations,
+    judge_llm, details: dict[str, Any], rank: Optional[Callable] = None,
 ) -> int:
     """Search for known relations, read what is new, and return the number of failures."""
     folder.mkdir(parents=True, exist_ok=True)
@@ -189,7 +207,9 @@ def search_again(
                 document = make_document(result.document_text(), **document_kwargs_from_result(result))
             except ValueError:
                 continue
-            document, _ = register_version(document, url_key(document), config, connection, day)
+            document, note = register_version(document, url_key(document), config, connection, day)
+            if note:
+                details["pages_without_new_text"].append(note)
             if document is None:
                 continue
             read += 1

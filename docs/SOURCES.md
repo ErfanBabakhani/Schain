@@ -56,13 +56,17 @@ read in two ways, is not read; `product_elsewhere_share` is an upper limit for r
 Own rules: entities, relations, events and evidence are matched separately; relations marked as
 doubtful while labelling are left out in both directions; intervals are drawn over event groups,
 so two reports of one event never count as two independent cases; "uncertain" and "contested"
-answers lower the coverage and are reported beside the accuracy. The labels are provisional
+answers lower the coverage and are reported beside the accuracy. Two events are compared only if
+they share a sentence, or have one status and no two different dates. A relation that was not
+found is a wrong final state; the `if_found` numbers leave it out. When several documents about
+one relation disagree, its final state is scored only against a `timelines` entry. The labels are provisional
 until a person has checked them.
 
 ## Products, pauses and reductions (`schain/kg/products.py`)
 
 No outside method. Own rules: a product counts only when both models name it in the words of the
-sentence; "cells" joins "battery cells" only when no other product fits; the end at one plant or
+sentence; only spellings of the same words are one product, so "steel" and "stainless steel" stay
+apart; a pause counts from its first day; the end at one plant or
 of one contract does not end the product; when all known products have ended and nobody said that
 the relation has, the relation is `uncertain`; newer news of supply keeps the relation active but
 does not reopen an ended product; a pause holds until normal supply is reported again.
@@ -72,11 +76,13 @@ does not reopen an ended product; a pause holds until normal supply is reported 
 | Part | Source | Use here |
 |---|---|---|
 | Date rule of the baseline "Graphiti-inspired" | [getzep/graphiti](https://github.com/getzep/graphiti), commit `25279ec4`, Apache-2.0, `apply_temporal_invalidation` and `resolve_edge_contradictions` | copied to `graphiti_rule.py`; the changes are listed in the file |
-| Merge of the baseline "ATOM-inspired" | [AuvaLab/itext2kg](https://github.com/AuvaLab/itext2kg), commit `840aba2c`, Apache-2.0, `combine_timestamps` | written again: lists of start, end and observation times. ATOM does not say which time counts, so the last step is ours |
+| Merge of the baseline "ATOM-inspired" | [AuvaLab/itext2kg](https://github.com/AuvaLab/itext2kg), commit `840aba2c`, Apache-2.0, `combine_timestamps` | written again: lists of start and end times. ATOM does not say which time counts, so the last step is ours |
 
 Own rules: what counts as a new version and which day its sentences get; a pair missing from a
-list; the four equal ranks and the network weight of the targeted search; the made-up world and
-all its rates. A contradiction is the same for every rule, an ending of the whole relation. The
+list; the 90 days after which an announced end without a date becomes uncertain; the four equal
+ranks and the network weight of the targeted search; the made-up world and all its rates. The
+baselines ignore an announced end without a date and replace a plan by an earlier real stop; both
+readings are ours. "90 days" after their name means that they get our limit as well. A contradiction is the same for every rule, an ending of the whole relation. The
 experiments therefore compare rules on identical claims, not Graphiti or ATOM as systems. The
 made-up world does not use the state rules of this project.
 

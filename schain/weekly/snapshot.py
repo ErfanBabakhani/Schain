@@ -141,6 +141,10 @@ def render(changes: dict[str, Any]) -> str:
                 "uncertain, the list is complete" if row["list_is_complete"]
                 else "reported only, a missing name is not an ending")
             for row in changes.get("missing_from_lists", [])]),
+        ("Pages that changed without a new sentence, so nothing was read", [
+            f"{row['source']}: {len(row['sentences_removed'])} sentence(s) removed"
+            + (", the order changed" if row["order_changed"] else "")
+            for row in changes.get("pages_without_new_text", [])]),
         ("Searched again", [
             f"{pair(row)}: {row['new_documents']} new document(s)" for row in changes.get("searched", [])]),
         ("Not searched, because only your documents name them", [

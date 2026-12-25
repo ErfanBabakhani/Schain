@@ -116,6 +116,9 @@ temporal:
   as_of: null
   # What was known on that day: "published" (default) or "observed" by this system.
   known_by: published
+  # "Will stop supplying" without a date is called ending for this many days and uncertain
+  # after that; null keeps it ending until other news comes. 90 is our choice.
+  undated_end_days: 90
   # Only suppliers in these states are expanded. "ended" and "uncertain" are kept in the
   # graph with their evidence but are not searched further.
   expandable_states: [active, ending, planned, contested]

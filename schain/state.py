@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS source_versions (
     doc_id     TEXT NOT NULL,
     first_seen TEXT NOT NULL,
     last_seen  TEXT NOT NULL,
+    published_at TEXT,                    -- the day this version counts from; never moved
+    compared_on  TEXT,                    -- the week whose report compares it with the last one
+    unread       INTEGER NOT NULL DEFAULT 0, -- seen, but it added no sentence
     PRIMARY KEY (source_key, doc_id)
 );
 
@@ -197,6 +200,11 @@ def connect(path: Path) -> sqlite3.Connection:
     connection.execute("PRAGMA journal_mode=WAL")
     connection.executescript(SCHEMA)
     # Additive migration: existing checkpoint and Parquet identities remain valid.
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(source_versions)")}
+    for name, definition in {"published_at": "TEXT", "compared_on": "TEXT",
+                             "unread": "INTEGER NOT NULL DEFAULT 0"}.items():
+        if name not in columns:
+            connection.execute(f"ALTER TABLE source_versions ADD COLUMN {name} {definition}")
     columns = {row["name"] for row in connection.execute("PRAGMA table_info(frontier)")}
     for name, definition in {
         "entity_type": "TEXT NOT NULL DEFAULT 'Company'",
@@ -292,19 +300,38 @@ def register_document(
 
 
 def source_versions(connection: sqlite3.Connection, source_key: str) -> list[str]:
-    """The documents seen at one address or file name, oldest first."""
+    """The documents read at one address or file name, oldest first."""
     return [row["doc_id"] for row in connection.execute(
-        "SELECT doc_id FROM source_versions WHERE source_key = ? ORDER BY first_seen, rowid",
-        (source_key,)).fetchall()]
+        "SELECT doc_id FROM source_versions WHERE source_key = ? AND unread = 0 "
+        "ORDER BY first_seen, rowid", (source_key,)).fetchall()]
+
+
+def source_version(
+    connection: sqlite3.Connection, source_key: str, doc_id: str,
+) -> Optional[dict[str, Any]]:
+    row = connection.execute(
+        "SELECT * FROM source_versions WHERE source_key = ? AND doc_id = ?", (source_key, doc_id)).fetchone()
+    return dict(row) if row else None
 
 
 def record_source_version(
     connection: sqlite3.Connection, source_key: str, doc_id: str, day: str,
+    published_at: Optional[str] = None, unread: bool = False,
 ) -> None:
+    """Store a version. The date it was given first is kept, whatever a later run finds."""
     connection.execute(
-        "INSERT INTO source_versions (source_key, doc_id, first_seen, last_seen) VALUES (?, ?, ?, ?) "
-        "ON CONFLICT(source_key, doc_id) DO UPDATE SET last_seen = max(last_seen, excluded.last_seen)",
-        (source_key, doc_id, day, day))
+        "INSERT INTO source_versions (source_key, doc_id, first_seen, last_seen, published_at, unread) "
+        "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(source_key, doc_id) DO UPDATE SET "
+        "last_seen = max(last_seen, excluded.last_seen), "
+        "published_at = coalesce(published_at, excluded.published_at), "
+        "unread = min(unread, excluded.unread)",
+        (source_key, doc_id, day, day, published_at, int(unread)))
+    connection.commit()
+
+
+def set_compared(connection: sqlite3.Connection, source_key: str, doc_id: str, day: str) -> None:
+    connection.execute("UPDATE source_versions SET compared_on = ? WHERE source_key = ? AND doc_id = ?",
+                       (day, source_key, doc_id))
     connection.commit()
 
 

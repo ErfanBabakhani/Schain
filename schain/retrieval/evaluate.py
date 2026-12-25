@@ -5,6 +5,7 @@ Measured before any model runs: what the selection leaves out can never be extra
 from __future__ import annotations
 
 import random
+from statistics import fmean
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from .select import covered, select_chunks, spans
@@ -36,8 +37,11 @@ def labelled_documents(labels: Mapping[str, Any], texts: Mapping[str, str]) -> l
             proofs = {(sentence, event["status"] in ENDINGS)
                       for relation in document["relations"] for event in relation["events"]
                       for sentence in event["evidence"]}
-            result.append({"name": document["label"], "text": texts[document["label"]],
-                           "proofs": sorted(proofs)})
+            result.append({
+                "name": document["label"], "text": texts[document["label"]], "proofs": sorted(proofs),
+                # An event is still told as long as one of its sentences is read.
+                "events": [(tuple(event["evidence"]), event["status"] in ENDINGS)
+                           for relation in document["relations"] for event in relation["events"]]})
     return result
 
 
@@ -49,7 +53,8 @@ def join_documents(documents: Sequence[Mapping[str, Any]], size: int, seed: int)
     """
     order = random.Random(seed).sample(list(documents), len(documents))
     return [{"name": "+".join(d["name"] for d in part), "text": "\n\n".join(d["text"] for d in part),
-             "proofs": [proof for d in part for proof in d["proofs"]]}
+             "proofs": [proof for d in part for proof in d["proofs"]],
+             "events": [event for d in part for event in d["events"]]}
             for part in (order[i:i + size] for i in range(0, len(order), size))]
 
 
@@ -78,7 +83,7 @@ def evidence_recall(
     documents: Iterable[Mapping[str, Any]], settings: Mapping[str, Any],
     policy: Optional[Mapping[str, Any]] = None,
 ) -> dict[str, Any]:
-    found = proofs = endings = endings_found = read = total = 0
+    found = proofs = events = events_kept = endings = endings_found = read = total = 0
     for document in documents:
         text = document["text"]
         chunks = split(text)
@@ -87,21 +92,33 @@ def evidence_recall(
         read += covered(places[i] for i in chosen)
         total += covered(places)
         kept = [plain(chunks[i]) for i in chosen]
-        for sentence, ending in document["proofs"]:
-            here = any(plain(sentence) in chunk for chunk in kept)
-            proofs += 1
-            found += here
+        here = {sentence: any(plain(sentence) in chunk for chunk in kept)
+                for sentence, _ in document["proofs"]}
+        proofs += len(document["proofs"])
+        found += sum(here[sentence] for sentence, _ in document["proofs"])
+        for sentences, ending in document["events"]:
+            told = any(here[sentence] for sentence in sentences)
+            events += 1
+            events_kept += told
             endings += ending
-            endings_found += ending and here
+            endings_found += ending and told
     return {"proofs": proofs, "recall": found / proofs if proofs else None,
+            "events": events, "events_kept": events_kept / events if events else None,
             "endings": endings, "endings_missed": endings - endings_found,
             "share_read": read / total if total else None}
 
 
-def verdict(selected: Mapping[str, Any], full: Mapping[str, Any]) -> dict[str, bool]:
+def verdict(selected: Sequence[Mapping[str, Any]], full: Sequence[Mapping[str, Any]]) -> dict[str, bool]:
+    """Compare each set of texts with the reading of all chunks of the same set.
+
+    Passing means that a test with the model is worth its cost, not that it may be switched on.
+    """
+    pairs = list(zip(selected, full, strict=True))
     checks = {
-        "saves_enough": 1 - selected["share_read"] / full["share_read"] >= MIN_SAVING,
-        "keeps_the_proofs": full["recall"] - selected["recall"] <= MAX_LOSS,
-        "misses_no_ending": selected["endings_missed"] <= full["endings_missed"],
+        "saves_enough": fmean(1 - some["share_read"] / everything["share_read"]
+                              for some, everything in pairs) >= MIN_SAVING,
+        "keeps_the_proofs": fmean(everything["recall"] - some["recall"] for some, everything in pairs) <= MAX_LOSS,
+        "misses_no_ending": all(some["endings_missed"] <= everything["endings_missed"]
+                                for some, everything in pairs),
     }
     return {**checks, "may_be_tried_with_the_model": all(checks.values())}

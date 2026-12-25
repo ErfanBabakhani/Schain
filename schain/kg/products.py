@@ -11,7 +11,9 @@ import re
 from datetime import date, datetime, timezone
 from typing import Any, Iterable, Optional
 
-from .temporal import CLOSED, OPEN, _Claim, contains_name, supply_state, text_of
+from .temporal import (
+    CLOSED, OPEN, UNDATED_END_DAYS, _Claim, contains_name, stored_period, supply_state, text_of,
+)
 
 CHANGES = ("paused", "reduced")
 _FILLER = frozenset("a an the its their new of for and or to in with other various".split())
@@ -43,44 +45,51 @@ def read_change(value: Any) -> Optional[str]:
 
 
 def _group_items(items: Iterable[str]) -> dict[str, str]:
-    """Item -> name of its product. "Cells" joins "battery cells" only if nothing else fits."""
+    """Item -> name of its product. Only spellings of the same words are one product.
+
+    "Steel" is not joined with "stainless steel": the end of the special kind says nothing
+    about the rest.
+    """
     by_words: dict[frozenset[str], str] = {}
     for item in sorted(set(items), key=lambda text: (len(text), text)):
         by_words.setdefault(_words(item), item)
-    names = {}
-    for item in items:
-        words = _words(item)
-        wider = [other for other in by_words if words < other]
-        # Of "cells", "battery cells" and "lithium battery cells" the last one says it all.
-        longest = [other for other in wider if not any(other < more for more in wider)]
-        names[item] = by_words[longest[0] if len(longest) == 1 else words]
-    return names
+    return {item: by_words[_words(item)] for item in items}
 
 
-def _change(claims: list[_Claim]) -> tuple[Optional[str], Optional[str]]:
-    """The last reported pause or reduction, unless normal supply was reported after it."""
-    changed = [claim for claim in claims if claim.change]
+def _begins(claim: _Claim) -> date:
+    """The first day of a pause or reduction; its report counts when no date was read."""
+    period = stored_period(claim.change_date)
+    return period[0] if period else claim.published or date.min
+
+
+def _change(claims: list[_Claim], as_of: date) -> tuple[Optional[str], Optional[str]]:
+    """The last pause or reduction that has begun, unless normal supply was reported after it."""
+    changed = [claim for claim in claims if claim.change and _begins(claim) <= as_of]
     if not changed:
         return None, None
     last = max(changed, key=lambda claim: (claim.published or date.min, claim.change))
     for claim in claims:
         if claim.change or claim.status not in OPEN or not claim.published:
             continue
-        since = last.published or date.min
+        # "Supplies B" from before an announced pause begins does not lift it.
+        since = max(last.published or date.min, _begins(last))
         # "Stopped in May and has now resumed" stands in one report.
         if claim.published > since or (claim.published == since and claim.status == "renewed"):
             return None, None
     return last.change, last.change_date
 
 
-def relation_state(rows: Iterable[dict[str, Any]], as_of: Optional[date] = None) -> dict[str, Any]:
+def relation_state(
+    rows: Iterable[dict[str, Any]], as_of: Optional[date] = None,
+    undated_end_days: Optional[int] = UNDATED_END_DAYS,
+) -> dict[str, Any]:
     """:func:`supply_state` of the relation, with its products and its last change."""
     as_of = as_of or datetime.now(timezone.utc).date()
     rows = list(rows)
-    state = supply_state(rows, as_of)
+    state = supply_state(rows, as_of, undated_end_days)
     pairs = [(row, claim) for row in rows
              if (claim := _Claim(row, as_of)).known_on is None or claim.known_on <= as_of]
-    products = _product_states(pairs, as_of)
+    products = _product_states(pairs, as_of, undated_end_days)
 
     ended = [product for product in products if product["state"] == "ended"]
     if state["supply_state"] == "active" and products and len(ended) == len(products):
@@ -96,7 +105,7 @@ def relation_state(rows: Iterable[dict[str, Any]], as_of: Optional[date] = None)
     change = change_date = None
     if state["supply_state"] in ("active", "ending"):
         change, change_date = _change([
-            claim for _, claim in pairs if not (claim.change and claim.scope in ("part", "product"))])
+            claim for _, claim in pairs if not (claim.change and claim.scope in ("part", "product"))], as_of)
         # Every known product is paused: so is the relation.
         if change is None and products and all(p["change"] == "paused" for p in products):
             change, change_date = "paused", max(
@@ -107,7 +116,9 @@ def relation_state(rows: Iterable[dict[str, Any]], as_of: Optional[date] = None)
     }
 
 
-def _product_states(pairs: list[tuple[dict[str, Any], _Claim]], as_of: date) -> list[dict[str, Any]]:
+def _product_states(
+    pairs: list[tuple[dict[str, Any], _Claim]], as_of: date, undated_end_days: Optional[int],
+) -> list[dict[str, Any]]:
     items = [item for row, _ in pairs if (item := text_of(row.get("supplied_item"))) and _words(item)]
     names = _group_items(items)
     result = []
@@ -119,8 +130,8 @@ def _product_states(pairs: list[tuple[dict[str, Any], _Claim]], as_of: date) -> 
                 chosen.append({**row, "judged_scope": "relation"} if claim.scope == "product" else row)
             elif claim.whole and claim.status in CLOSED | {"planned_end"}:
                 chosen.append(row)      # the end of the relation is the end of each product
-        state = supply_state(chosen, as_of)
-        change, change_date = _change([_Claim(row, as_of) for row in chosen])
+        state = supply_state(chosen, as_of, undated_end_days)
+        change, change_date = _change([_Claim(row, as_of) for row in chosen], as_of)
         running = state["supply_state"] in ("active", "ending")
         result.append({
             "product": name, "state": state["supply_state"], "start_date": state["start_date"],
