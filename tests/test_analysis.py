@@ -175,6 +175,22 @@ def test_each_scenario_uses_its_own_relations():
         metrics.supply_graph(data, "all")
 
 
+def test_contested_relations_change_only_their_own_numbers():
+    from schain.analysis.report import analyze, render
+
+    certain = [("a", "b", "suppliesTo", {"supply_state": "active"}), ("b", "s", "suppliesTo", None)]
+    options = {"as_of": date(2026, 12, 25), "repeats": 20}
+    before = analyze(bundle(*certain), **options)
+    after = analyze(bundle(*certain, ("a", "s", "suppliesTo", {"supply_state": "contested"})), **options)
+    assert before["with_contested"] is None and "contested relations count" not in render(before)
+    assert after["removal"] == before["removal"] and after["scenarios"]["main"] == before["scenarios"]["main"]
+    # With its second, disputed route company A no longer depends on B.
+    half = [{(row["strategy"], row["removed_share"]): row["cut_off"] for row in rows}["betweenness", 0.5]
+            for rows in (after["removal"], after["with_contested"]["removal"])]
+    assert half == [1.0, 0.0]
+    assert "with them" in render(after)
+
+
 FLOWS = pd.DataFrame(
     [("A", "X", "corn", 70), ("B", "X", "corn", 20), ("C", "X", "corn", 10), ("C", "Y", "corn", 5),
      ("C", "Y", "corn", 0)],

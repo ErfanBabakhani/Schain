@@ -40,11 +40,15 @@ def analyze(
     bundle: dict[str, Any], *, as_of: Optional[date] = None, recent_days: int = 365,
     repeats: int = 200, seed: int = 0,
 ) -> dict[str, Any]:
-    """Structure in every scenario; disruption and stability on the main one."""
+    """Structure in every scenario; disruption and stability on the main one.
+
+    If the sources disagree about some relations, the disruption is also given with them, apart.
+    """
     day = _as_of(bundle, as_of)
     graphs = {name: supply_graph(bundle, name, as_of=day, recent_days=recent_days)
               for name in SCENARIOS}
     main = graphs["main"]
+    disputed = graphs["with_contested"]
     described = {name: structure(graph) for name, graph in graphs.items()}
     return {
         "as_of": day.isoformat(), "recent_days": recent_days, "random_seed": seed,
@@ -54,6 +58,10 @@ def analyze(
         "cut_relations": described["main"]["cut_relations"],
         "removal": removal_curves(main, repeats=repeats, seed=seed),
         "regions": region_losses(main, _regions(bundle)),
+        "with_contested": {
+            "removal": removal_curves(disputed, repeats=repeats, seed=seed),
+            "regions": region_losses(disputed, _regions(bundle)),
+        } if disputed.number_of_edges() > main.number_of_edges() else None,
         "ranking_stability": ranking_stability(main, repeats=max(10, repeats // 4), seed=seed),
     }
 
@@ -111,6 +119,19 @@ def render(result: dict[str, Any], top: int = 10) -> str:
         parts += ["## Failure of a whole region", _table(result["regions"][:top], {
             "region": "region", "companies": "companies", "reachable": "reachable",
             "cut_off": "cut off"})]
+    if other := result["with_contested"]:
+        rows = {(row["strategy"], row["removed_share"]): row for row in other["removal"]}
+        parts += [
+            "## The same failures if contested relations count as well",
+            "The numbers above leave out relations about which the sources disagree. Both readings "
+            "are given, because neither is certain.",
+            _table([{**row, "other": rows[row["strategy"], row["removed_share"]]["reachable"],
+                     "other_cut_off": rows[row["strategy"], row["removed_share"]]["cut_off"]}
+                    for row in result["removal"] if round(row["removed_share"] * 100) % 10 == 0
+                    and (row["strategy"], row["removed_share"]) in rows], {
+                "strategy": "failure", "removed_share": "removed", "reachable": "reachable, without them",
+                "other": "reachable, with them", "cut_off": "cut off, without them",
+                "other_cut_off": "cut off, with them"})]
     if result["ranking_stability"]:
         parts += [
             "## Would errors in the graph change the ranking?",

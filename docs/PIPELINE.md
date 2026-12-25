@@ -391,7 +391,8 @@ fail, which relations should be checked first, and whether errors in the graph w
 ranking. The weekly report also follows last week's suppliers as a fixed group, because one that
 leaves the graph would otherwise leave the numbers too. Ended, planned and paused
 relations are left out; `contested` and `uncertain` ones count only in scenarios of their
-own. `schain/analysis/flows.py` does the same for weighted tables with one layer, where
+own. If there are contested relations, the failures are also given with them, next to the main
+numbers and never mixed into them. `schain/analysis/flows.py` does the same for weighted tables with one layer, where
 paths and betweenness say nothing. [SOURCES.md](SOURCES.md) lists where each measure comes
 from and which rules are our own.
 
