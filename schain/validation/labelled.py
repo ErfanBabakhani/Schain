@@ -214,6 +214,7 @@ def _count(document: dict[str, Any], facts: list[dict[str, Any]], labels: dict[s
         counted = {_identity(fact) for fact in matched_facts}
         facts_here = matched_facts + list({
             _identity(fact): fact for fact in found[pair] if _identity(fact) not in counted}.values())
+        counts["events_of_found"] += len(events)
         for event in events:
             counts[f"status:{event['status']}:wanted"] += 1
         for fact in facts_here:
@@ -285,7 +286,10 @@ def _totals(parts: Iterable[dict[str, Any]]) -> dict[str, Any]:
                       "doubtful_left_out": counts["doubtful"], "doubtful_found": counts["doubtful_found"]},
         "names": _b_cubed(names),
         "events": {
-            "paired": counts["events_paired"], "status_accuracy": share("status_right", "events_paired"),
+            # Of all labelled events of the relations that were found. One without a partner is
+            # wrong: else a wrong status proved by another sentence would not be counted.
+            "labelled": counts["events_of_found"], "paired": counts["events_paired"],
+            "status_accuracy": share("status_right", "events_of_found"),
             "macro_f1": sum(present) / len(present) if present else None, "per_status": per_status,
             "confusions": {key.split(":", 1)[1]: value for key, value in sorted(counts.items())
                            if key.startswith("confused:")}},

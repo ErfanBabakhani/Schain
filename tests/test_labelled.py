@@ -87,6 +87,12 @@ def test_documents_that_disagree_need_a_timeline():
         load_labels(labels)
 
 
+def test_a_wrong_status_with_another_sentence_lowers_the_status_accuracy():
+    wrong = fact("d2", "Beta", "Zeta", "ended", "Something else.")
+    events = evaluate_labels(LABELS, [*RIGHT[:2], wrong], repeats=0)["events"]
+    assert (events["labelled"], events["paired"], events["status_accuracy"]) == (3, 2, 2 / 3)
+
+
 def test_the_end_of_another_contract_is_another_event():
     other = fact("d1", "Alpha", "Zeta", "ended", "The order for plant Y was cancelled last year.", "2025-05-01")
     result = evaluate_labels(LABELS, [RIGHT[0], other], repeats=0)["events"]["per_status"]["ended"]

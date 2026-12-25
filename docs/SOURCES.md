@@ -68,8 +68,8 @@ Own rules: entities, relations, events and evidence are matched separately; rela
 doubtful while labelling are left out in both directions; intervals are drawn over event groups,
 so two reports of one event never count as two independent cases; "uncertain" and "contested"
 answers lower the coverage and are reported beside the accuracy. Two events are compared only if
-they share a sentence, or have one status and no two different dates. A relation that was not
-found is a wrong final state; the `if_found` numbers leave it out. When several documents about
+they share a sentence, or have one status and no two different dates; a labelled event without
+a partner counts as a wrong status. A relation that was not found is a wrong final state; the `if_found` numbers leave it out. When several documents about
 one relation disagree, its final state is scored only against a `timelines` entry. The labels are provisional
 until a person has checked them.
 
