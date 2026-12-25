@@ -110,9 +110,12 @@ def _news(events: list[dict[str, Any]], weeks: list[str]) -> dict[str, Any]:
         "events": len(events), "in_the_graphs": len(used), "forecasts": len(known) - len(used),
         "after_the_last_week": len(events) - len(known),
         "items_in_the_graphs": len({(event["published"], event["title"]) for event in used}),
-        "still_in_effect": [{key: event.get(key) for key in (
-            "title", "event_type", "affected", "published", "start", "end", "status")}
-            for event in lasting]}
+        # One item often tells the same thing in several sentences.
+        "still_in_effect": list({
+            (event["title"], event["event_type"], event.get("start"), event.get("end")): {
+                key: event.get(key) for key in (
+                    "title", "event_type", "affected", "published", "start", "end", "status")}
+            for event in reversed(lasting)}.values())[::-1]}
 
 
 def _percent(value: Optional[float], sign: bool = False) -> str:

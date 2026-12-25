@@ -346,12 +346,21 @@ For `produces` no model is asked about time. Fixed rules read the evidence sente
 
 ## Experiments that need a GPU
 
-`python scripts/gpu_day.py --texts TEXTS` prints the plan and starts nothing without `--go`. It
-compares the old and the new models, each addition to the prompts alone and together, a run
-without a second model, a zero-shot baseline without any check, the same texts with invented
-company names, the choice of chunks on long texts, and the made-up weeks. Each run has its own
-storage, is repeated three times and is not repeated again after a stop. Everything is chosen on
-the "tune" part of the labels; `--final NAME` then runs one of them on the "test" part.
+`python scripts/gpu_day.py --texts TEXTS` prints the plan and starts nothing without `--go`.
+First it compares every text with the hash in its label file and stops if one differs. The runs
+change one thing at a time:
+
+- the small and the large reader, each checking itself and with the separate judge;
+- no second reading at all (only the fixed rules) and a zero-shot baseline;
+- each addition to the prompts alone, and both;
+- the same texts with invented company names, the choice of chunks on long texts, and the
+  made-up weeks.
+
+`--smoke` does each labelled run on two texts, to see that the models start and answer. Each run
+has its own storage, reads only the texts of its part, and is not repeated after a stop. One
+repeat is the default; `--only NAME --repeats 3` adds repeats where two runs are close.
+Everything is chosen on the "tune" part of the labels. `--final NAME` then runs the chosen one,
+the old system and the baseline on the "test" part, and refuses a second choice.
 
 ## Resilience analysis
 

@@ -1,14 +1,17 @@
 #!/usr/bin/env python
 """All experiments that need a GPU, in one command that can be stopped and continued.
 
-    python scripts/gpu_day.py --texts labels/texts                    # only print the plan
+    python scripts/gpu_day.py --texts labels/texts                    # check the input, print the plan
+    python scripts/gpu_day.py --texts labels/texts --smoke --go       # two texts per run, to see that all works
     python scripts/gpu_day.py --texts labels/texts --go               # run it on this machine
+    python scripts/gpu_day.py --texts labels/texts --go --repeats 3 --only NAME   # repeat what is close
 
 Nothing starts without --go, and the script never submits a batch job. Each finished run
 leaves a result file and is not repeated. Models are loaded once per group of runs.
 
-Prompts and models are chosen on the "tune" part of the labels. Then run the chosen one once
-on the rest with --final NAME.
+Every run differs from "new model, new judge" or from "old model alone" in one thing. Prompts
+and models are chosen on the "tune" part of the labels. Then --final NAME runs the chosen one,
+the old system and the baseline once on the "test" part.
 """
 from __future__ import annotations
 
@@ -35,36 +38,47 @@ NEW, JUDGE = "Qwen/Qwen3.6-35B-A3B", "openai/gpt-oss-20b"
 # Group of runs -> the model servers it needs, with their share of the GPU memory.
 SERVERS: dict[str, list[tuple[str, int, float]]] = {
     "old": [(OLD, 8000, 0.90)],
+    "old with judge": [(OLD, 8000, 0.30), (JUDGE, 8001, 0.32)],
     "new alone": [(NEW, 8000, 0.90)],
     "new with judge": [(NEW, 8000, 0.60), (JUDGE, 8001, 0.32)],
 }
-OLD_PROMPTS: dict[str, Any] = {}
+AS_IT_IS: dict[str, Any] = {}
 # The two additions to the prompts, alone and together, so that each has its own effect.
 PRODUCTS: dict[str, Any] = {"temporal": {"read_products_and_changes": True}}
 ACTOR: dict[str, Any] = {"validation": {"evidence": {"resolve_unnamed_actor": True}}}
-NEW_PROMPTS: dict[str, Any] = {**PRODUCTS, **ACTOR}
+BOTH: dict[str, Any] = {**PRODUCTS, **ACTOR}
+# The fixed rules (quote in the text, names, direction) stay; no model reads the sentence again.
+NO_CHECK: dict[str, Any] = {"validation": {"evidence": {"enabled": False}}}
 
 
 def _select(method: str) -> dict[str, Any]:
-    return {**NEW_PROMPTS, "chunk_selection": {"method": method, "share": 0.5, "min_characters": 12000}}
+    return {"chunk_selection": {"method": method, "share": 0.5, "min_characters": 12000}}
 
 
 # name -> (servers, input, settings)
 RUNS: dict[str, tuple[str, str, dict[str, Any]]] = {
-    "old model, old prompts": ("old", "labels", OLD_PROMPTS),
-    "old model, new prompts": ("old", "labels", NEW_PROMPTS),
-    "new models, old prompts": ("new with judge", "labels", OLD_PROMPTS),
-    "new models, products and pauses": ("new with judge", "labels", PRODUCTS),
-    "new models, unnamed actor": ("new with judge", "labels", ACTOR),
-    "new models, new prompts": ("new with judge", "labels", NEW_PROMPTS),
-    "invented names": ("new with judge", "renamed", NEW_PROMPTS),
-    "new model without a judge": ("new alone", "labels", NEW_PROMPTS),
-    "zero-shot baseline": ("new alone", "labels", OLD_PROMPTS),
+    # Two readers and two ways to check: "alone" means that the reader checks its own answers.
+    "old model alone": ("old", "labels", AS_IT_IS),
+    "old model, new judge": ("old with judge", "labels", AS_IT_IS),
+    "new model alone": ("new alone", "labels", AS_IT_IS),
+    "new model, new judge": ("new with judge", "labels", AS_IT_IS),
+    "new model, no check": ("new alone", "labels", NO_CHECK),
+    "zero-shot baseline": ("new alone", "labels", AS_IT_IS),
+    # The additions to the prompts.
+    "old model alone, both additions": ("old", "labels", BOTH),
+    "products and pauses": ("new with judge", "labels", PRODUCTS),
+    "unnamed actor": ("new with judge", "labels", ACTOR),
+    "both additions": ("new with judge", "labels", BOTH),
+    # Other texts.
+    "invented names": ("new with judge", "renamed", AS_IT_IS),
     "long texts, all": ("new with judge", "long", _select("all")),
     "long texts, bm25": ("new with judge", "long", _select("bm25")),
     "long texts, random": ("new with judge", "long", _select("random")),
-    "synthetic weeks": ("new with judge", "weeks", NEW_PROMPTS),
+    "synthetic weeks": ("new with judge", "weeks", AS_IT_IS),
 }
+# --final runs these too: a choice means nothing on the test part without them.
+COMPARED = ("old model alone", "zero-shot baseline")
+SMOKE_TEXTS = 2
 
 
 def slug(name: str) -> str:
@@ -126,19 +140,53 @@ def baseline(config: Path, texts: Path, log: Path) -> None:
         raise RuntimeError(f"the baseline ended with code {code}; see {log}")
 
 
-def texts_of_split(source: Path, gold: Path, split: str, folder: Path) -> Path:
-    """The texts of one part of the labels, so that no GPU time goes to texts without a score."""
-    wanted = [f"{row['label']}.txt" for row in json.loads(gold.read_text(encoding="utf-8"))["documents"]
-              if row.get("split", "test") == split]
-    if missing := [name for name in wanted if not (source / name).exists()]:
-        raise FileNotFoundError(f"{len(missing)} labelled text(s) are not in {source}, e.g. {missing[0]}")
-    folder.mkdir(parents=True, exist_ok=True)
-    for name in wanted:
-        shutil.copyfile(source / name, folder / name)
-    return folder.resolve()
+def labelled(kind: str, inputs: dict[str, Any]) -> tuple[Path, Path]:
+    """The label file and the folder of the texts that belong to it."""
+    if kind == "labels":
+        return LABELS, inputs[kind]
+    return inputs[kind] / "labels.json", inputs[kind] / "texts"
 
 
-def run_one(folder: Path, name: str, inputs: dict[str, Path], split: str) -> dict[str, Any]:
+def input_problems(kind: str, inputs: dict[str, Any]) -> list[str]:
+    """What is wrong with one input. A wrong text would only show as a bad score, after the GPU time."""
+    if kind == "weeks":
+        weeks = inputs[kind] / "weeks"
+        empty = [path.name for path in sorted(weeks.glob("*")) if path.is_dir() and not any(path.iterdir())]
+        return [*([] if (inputs[kind] / "truth.json").exists() else [f"{inputs[kind]} has no truth.json"]),
+                *([] if any(weeks.glob("*/*")) else [f"{weeks} has no texts"]),
+                *(f"week {name} is empty" for name in empty)]
+    from schain.documents import load_document
+    from schain.validation.labelled import load_labels
+
+    gold, texts = labelled(kind, inputs)
+    if not gold.exists():
+        return [f"{gold} does not exist"]
+    problems = []
+    for row in load_labels(gold)["documents"]:
+        path = texts / f"{row['label']}.txt"
+        if not path.exists():
+            problems.append(f"{path} does not exist")
+            continue
+        record = load_document(path)
+        if record["doc_id"] != row["doc_id"] or row.get("text_sha256", record["content_hash"]) != record["content_hash"]:
+            problems.append(f"{path} is not the text that was labelled")
+    return problems
+
+
+def texts_of_split(source: Path, gold: Path, split: str, folder: Path,
+                   limit: Optional[int] = None) -> tuple[Path, Path]:
+    """The texts of one part and their labels, so that no GPU time goes to texts without a score."""
+    labels = json.loads(gold.read_text(encoding="utf-8"))
+    labels["documents"] = [row for row in labels["documents"] if row.get("split", "test") == split][:limit]
+    texts = folder / "texts"
+    texts.mkdir(parents=True, exist_ok=True)
+    for row in labels["documents"]:
+        shutil.copyfile(source / f"{row['label']}.txt", texts / f"{row['label']}.txt")
+    (folder / "labels.json").write_text(json.dumps(labels, ensure_ascii=False), encoding="utf-8")
+    return texts.resolve(), folder / "labels.json"
+
+
+def run_one(folder: Path, name: str, inputs: dict[str, Path], part: str) -> dict[str, Any]:
     servers, kind, settings = RUNS[name]
     config, log = write_config(folder, servers, settings, kind == "weeks"), folder / "log.txt"
     started = time.monotonic()
@@ -154,10 +202,9 @@ def run_one(folder: Path, name: str, inputs: dict[str, Path], split: str) -> dic
         scores["macro_f1_when_found"] = found["macro_f1"]
     else:
         from schain.validation.labelled import evaluate_labels_file
-        own_labels = kind in ("long", "renamed")
-        gold = inputs[kind] / "labels.json" if own_labels else LABELS
-        texts = texts_of_split(inputs[kind] / "texts" if own_labels else inputs[kind], gold, split,
-                               folder / "texts")
+        gold, source = labelled(kind, inputs)
+        split, limit = ("tune", SMOKE_TEXTS) if part == "smoke" else (part, None)
+        texts, gold = texts_of_split(source, gold, split, folder, limit)
         if name == "zero-shot baseline":
             baseline(config, texts, log)
         else:
@@ -178,7 +225,10 @@ def run_one(folder: Path, name: str, inputs: dict[str, Path], split: str) -> dic
                 json.loads(path.read_text(encoding="utf-8"))["extraction_metrics"].get("extraction_characters", 0)
                 for path in (folder / "data/extractions/metrics").glob("*.json")) or None,
         }
-    return {"name": name, "split": split, "seconds": round(time.monotonic() - started), "scores": scores}
+        if settings is NO_CHECK:
+            # An ending needs two readings, so without the second one these say nothing.
+            scores.update({key: None for key in scores if not key.startswith(("relation", "characters"))})
+    return {"name": name, "split": part, "seconds": round(time.monotonic() - started), "scores": scores}
 
 
 class Servers:
@@ -276,32 +326,53 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--weeks", type=Path, default=None,
                         help="synthetic weeks, made by scripts/weekly_experiments.py --texts")
     parser.add_argument("--output", type=Path, default=Path("outputs/gpu_day"))
-    parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--final", choices=sorted(RUNS), default=None,
-                        help="run only this one, on the test part")
+    parser.add_argument("--repeats", type=int, default=1,
+                        help="how often each run is done in all; finished ones count")
+    parser.add_argument("--only", choices=sorted(RUNS), action="append", default=None, metavar="NAME",
+                        help="only this run; can be given more than once")
+    part_of = parser.add_mutually_exclusive_group()
+    part_of.add_argument("--final", choices=sorted(RUNS), default=None, metavar="NAME",
+                         help="run this one and what it is compared with, on the test part")
+    part_of.add_argument("--smoke", action="store_true",
+                         help=f"each run on {SMOKE_TEXTS} short texts, to see that the models answer")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--go", action="store_true", help="really start the models")
     mode.add_argument("--dry-run", action="store_true", help="only print the plan (the default)")
     args = parser.parse_args(argv)
 
     inputs = {"labels": args.texts, "renamed": args.renamed, "long": args.long, "weeks": args.weeks}
-    split = "test" if args.final else "tune"
+    part = "test" if args.final else "smoke" if args.smoke else "tune"
+    chosen = set(args.only or RUNS)
+    if args.final:
+        kind = RUNS[args.final][1]
+        chosen = {args.final, *(COMPARED if kind == "labels" else ())}
+        before = {json.loads(path.read_text(encoding="utf-8"))["name"]
+                  for path in args.output.glob("test/*/*/result.json")}
+        if other := sorted(name for name in before - chosen if RUNS[name][1] == kind):
+            parser.error(f"the test part was already used for {other[0]!r}; choosing again after "
+                         "seeing its result would make the test part a second tune part")
+    for path in filter(None, inputs.values()):
+        if not path.exists():
+            parser.error(f"{path} does not exist")
+    needed = {RUNS[name][1] for name in chosen if name in RUNS} & {key for key in inputs if inputs[key]}
+    if problems := [problem for kind in sorted(needed) for problem in input_problems(kind, inputs)]:
+        parser.error(f"{len(problems)} problem(s) with the input, nothing was started:\n  "
+                     + "\n  ".join(problems[:10]))
+    status = json.loads(LABELS.read_text(encoding="utf-8")).get("status")
+    print(f"the input fits the labels; status of the labels: {status}")
     plan: dict[str, list[tuple[str, Path]]] = {}
     for name, (servers, kind, _) in RUNS.items():
-        if args.final and name != args.final:
+        if name not in chosen or args.smoke and kind != "labels":
             continue
         if inputs[kind] is None:
             print(f"left out: {name} (no --{kind})")
             continue
         for repeat in range(1, args.repeats + 1):
-            folder = args.output / split / slug(name) / str(repeat)
+            folder = args.output / part / slug(name) / str(repeat)
             if (folder / "result.json").exists():
                 print(f"done: {name} {repeat}")
             else:
                 plan.setdefault(servers, []).append((name, folder))
-    for path in filter(None, inputs.values()):
-        if not path.exists():
-            parser.error(f"{path} does not exist")
 
     failed = 0
     for servers, runs in plan.items():
@@ -312,19 +383,25 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f"  run {folder.name}: {name} -> {folder}")
         if not args.go:
             continue
-        with Servers(servers, args.output / "server_logs"):
-            for name, folder in runs:
-                try:
-                    result = run_one(folder, name, inputs, split)
-                except Exception as error:  # noqa: BLE001 - the other runs must still happen
-                    print(f"FAILED {name}: {error}", file=sys.stderr)
-                    failed += 1
-                    continue
-                # Written last, so an interrupted run is continued next time.
-                temporary = folder / "result.tmp"
-                temporary.write_text(json.dumps(result, indent=1), encoding="utf-8")
-                temporary.replace(folder / "result.json")
-                print(f"  finished {name} in {result['seconds']} s")
+        waiting = len(runs)
+        try:
+            with Servers(servers, args.output / "server_logs"):
+                for name, folder in runs:
+                    waiting -= 1
+                    try:
+                        result = run_one(folder, name, inputs, part)
+                    except Exception as error:  # noqa: BLE001 - the other runs must still happen
+                        print(f"FAILED {name}: {error}", file=sys.stderr)
+                        failed += 1
+                        continue
+                    # Written last, so an interrupted run is continued next time.
+                    temporary = folder / "result.tmp"
+                    temporary.write_text(json.dumps(result, indent=1), encoding="utf-8")
+                    temporary.replace(folder / "result.json")
+                    print(f"  finished {name} in {result['seconds']} s")
+        except (OSError, RuntimeError) as error:       # these models did not start; the others may
+            print(f"FAILED {servers}: {error}", file=sys.stderr)
+            failed += waiting
     if not args.go:
         print("\nNothing was started. Add --go to run this plan.")
         return 0

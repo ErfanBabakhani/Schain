@@ -43,13 +43,16 @@ def concentration(flows: pd.DataFrame) -> dict[str, Any]:
 
 def pair_concentration(flows: pd.DataFrame) -> pd.DataFrame:
     """The concentration of every destination and product, largest flows first."""
-    rows = [
-        {**dict(zip(PAIR, pair)), **concentration(group)}
-        for pair, group in _checked(flows).groupby(PAIR)
-    ]
-    columns = [*PAIR, "weight", "origins", "hhi", "effective_origins", "largest_origin", "largest_share"]
-    return pd.DataFrame(rows, columns=columns).sort_values(
-        ["weight", *PAIR], ascending=[False, True, True], ignore_index=True)
+    parts = _checked(flows).groupby([*PAIR, "origin"], as_index=False)["weight"].sum()
+    parts["share"] = parts["weight"] / parts.groupby(PAIR)["weight"].transform("sum")
+    parts["square"] = parts["share"] ** 2
+    pairs = parts.groupby(PAIR, as_index=False).agg(
+        weight=("weight", "sum"), origins=("origin", "size"), hhi=("square", "sum"))
+    pairs["effective_origins"] = 1 / pairs["hhi"]
+    largest = parts.sort_values("share", ascending=False, kind="stable").drop_duplicates(PAIR)
+    pairs = pairs.merge(largest[[*PAIR, "origin", "share"]].rename(
+        columns={"origin": "largest_origin", "share": "largest_share"}), on=PAIR)
+    return pairs.sort_values(["weight", *PAIR], ascending=[False, True, True], ignore_index=True)
 
 
 def summary(flows: pd.DataFrame) -> dict[str, Any]:

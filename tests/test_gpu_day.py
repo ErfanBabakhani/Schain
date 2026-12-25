@@ -84,7 +84,94 @@ def test_the_plan_starts_nothing(gpu_day, inputs, tmp_path, monkeypatch, capsys)
     assert gpu_day.main(["--texts", str(inputs[0]), "--output", str(tmp_path / "out")]) == 0
     out = capsys.readouterr().out
     assert "Nothing was started" in out and "left out: synthetic weeks" in out
-    assert not (tmp_path / "out").exists()
+    assert not (tmp_path / "out").exists() and "status of the labels: provisional" in out
+
+
+def test_a_wrong_text_stops_the_plan(gpu_day, inputs, tmp_path, monkeypatch, capsys):
+    texts, weeks = inputs
+    monkeypatch.setattr(gpu_day, "Servers", lambda *a: pytest.fail("a server was started"))
+    command = ["--texts", str(texts), "--weeks", str(weeks), "--output", str(tmp_path / "out"), "--go"]
+
+    def refused():
+        with pytest.raises(SystemExit):
+            gpu_day.main(command)
+        return capsys.readouterr().err
+
+    original = (texts / "w01.txt").read_text(encoding="utf-8")
+    (texts / "w01.txt").write_text(original.replace("discs", "seats"), encoding="utf-8")
+    assert "w01.txt is not the text that was labelled" in refused()
+    (texts / "w01.txt").unlink()
+    assert "w01.txt does not exist" in refused()
+    (texts / "w01.txt").write_text(original, encoding="utf-8")
+    (weeks / "weeks/2031-01-06").mkdir()
+    assert "week 2031-01-06 is empty" in refused()
+    (weeks / "truth.json").unlink()
+    assert "no truth.json" in refused()
+
+
+def test_final_smoke_and_only(gpu_day, inputs, tmp_path, monkeypatch, capsys):
+    out = tmp_path / "out"
+    command = ["--texts", str(inputs[0]), "--weeks", str(inputs[1]), "--output", str(out)]
+
+    def planned(*more):
+        assert gpu_day.main([*command, *more]) == 0
+        return re.findall(r"run (\d): (.+) -> .*[\\/](tune|test|smoke)[\\/][^\\/]+[\\/]\d\n", capsys.readouterr().out)
+
+    assert {name for _, name, _ in planned("--final", "both additions")} == {
+        "both additions", "old model alone", "zero-shot baseline"}
+    assert planned("--final", "synthetic weeks") == [("1", "synthetic weeks", "test")]
+    assert planned("--only", "unnamed actor", "--repeats", "2") == [
+        ("1", "unnamed actor", "tune"), ("2", "unnamed actor", "tune")]
+    smoke = planned("--smoke")
+    assert {part for *_, part in smoke} == {"smoke"} and "synthetic weeks" not in {name for _, name, _ in smoke}
+
+    # The test part decides once: a second choice after seeing the first one is refused.
+    folder = out / "test/both-additions/1"
+    folder.mkdir(parents=True)
+    (folder / "result.json").write_text(json.dumps({"name": "both additions"}), encoding="utf-8")
+    assert {name for _, name, _ in planned("--final", "both additions")} == set(gpu_day.COMPARED)
+    with pytest.raises(SystemExit):
+        gpu_day.main([*command, "--final", "unnamed actor"])
+    assert "already used" in capsys.readouterr().err
+
+
+def test_models_that_do_not_start_leave_the_others(gpu_day, inputs, tmp_path, monkeypatch, capsys):
+    @contextlib.contextmanager
+    def servers(group, logs):
+        if group == "old":
+            raise RuntimeError("no memory")
+        yield
+
+    monkeypatch.setattr(gpu_day, "Servers", servers)
+    monkeypatch.setattr(gpu_day, "run_one", lambda folder, name, *a: folder.mkdir(parents=True) or {
+        "name": name, "split": "tune", "seconds": 1, "scores": {"relation_f1": 1}})
+    names = ("old model alone", "new model alone")
+    monkeypatch.setattr(gpu_day, "RUNS", {name: gpu_day.RUNS[name] for name in names})
+    assert gpu_day.main(["--texts", str(inputs[0]), "--output", str(tmp_path / "out"), "--go"]) == 1
+    captured = capsys.readouterr()
+    assert "FAILED old: no memory" in captured.err and "1 run(s) failed" in captured.out
+    assert "finished new model alone" in captured.out
+
+
+def test_without_a_check_only_relations_are_scored(gpu_day, inputs, tmp_path, monkeypatch):
+    asked = []
+
+    class Reader(SentenceLLM):
+        def _answer(self, prompt):
+            asked.append("Input text:" in prompt)
+            return super()._answer(prompt)
+
+    monkeypatch.setattr("schain.__main__.build_llm", lambda config: Reader())
+    monkeypatch.setattr("schain.__main__.build_judge_llm", lambda config: None)
+    monkeypatch.setattr(gpu_day, "schain", lambda *arguments, log: main(list(arguments)))
+    sources = {"labels": inputs[0]}
+    checked = gpu_day.run_one(tmp_path / "a", "new model alone", sources, "smoke")["scores"]
+    questions = len(asked)
+    asked.clear()
+    scores = gpu_day.run_one(tmp_path / "b", "new model, no check", sources, "smoke")["scores"]
+    assert scores["relation_f1"] == checked["relation_f1"] == checked["status_accuracy"] == 1
+    assert scores["status_accuracy"] is None and scores["final_ending_recall"] is None
+    assert len(asked) < questions
 
 
 def test_stop_and_continue(gpu_day, inputs, tmp_path, monkeypatch, capsys):
@@ -105,21 +192,21 @@ def test_stop_and_continue(gpu_day, inputs, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(gpu_day, "schain", run)
     monkeypatch.setattr(gpu_day, "Servers", servers)
     monkeypatch.setattr(gpu_day, "RUNS", {name: gpu_day.RUNS[name] for name in (
-        "old model, old prompts", "synthetic weeks")})
+        "old model alone", "synthetic weeks")})
     command = ["--texts", str(texts), "--weeks", str(weeks), "--output", str(out), "--repeats", "1", "--go"]
     assert gpu_day.main(command) == 0
     assert started == ["old", "new with judge"]
     assert calls.count("ingest") == 1 and calls.count("update") == len(list((weeks / "weeks").iterdir()))
     result = json.loads((out / "tune/synthetic-weeks/1/result.json").read_text(encoding="utf-8"))
     assert result["scores"]["relations_never_found"] == 0
-    labelled = out / "tune/old-model-old-prompts/1"
+    labelled = out / "tune/old-model-alone/1"
     scores = json.loads((labelled / "result.json").read_text(encoding="utf-8"))["scores"]
     assert scores["relation_f1"] == scores["state_accuracy"] == 1
     # Only the texts of this part are read, the others would cost time and give no score.
     assert [path.name for path in (labelled / "texts").iterdir()] == ["w01.txt"]
     assert result["scores"]["accuracy"] == 1
     page = (out / "tables.md").read_text(encoding="utf-8")
-    assert "old model, old prompts (tune)" in page and "Synthetic weeks" in page
+    assert "old model alone (tune)" in page and "Synthetic weeks" in page
 
     calls.clear()
     assert gpu_day.main(command) == 0 and calls == []      # nothing is repeated
@@ -136,13 +223,13 @@ def test_every_run_has_its_own_storage_and_models(gpu_day, tmp_path):
         config = load_config(gpu_day.write_config(tmp_path / gpu_day.slug(name), servers, settings, kind == "weeks"))
         seen.add(config["storage"]["state_db"])
         assert config["llm"]["model"] == gpu_day.SERVERS[servers][0][0]
-        assert bool(config["judge_llm"]) == (servers == "new with judge")
+        assert bool(config["judge_llm"]) == servers.endswith("with judge")
         additions = (config["temporal"]["read_products_and_changes"],
                      config["validation"]["evidence"]["resolve_unnamed_actor"])
         assert additions == {
-            "old model, old prompts": (False, False), "new models, old prompts": (False, False),
-            "zero-shot baseline": (False, False), "new models, unnamed actor": (False, True),
-            "new models, products and pauses": (True, False)}.get(name, (True, True))
+            "unnamed actor": (False, True), "products and pauses": (True, False), "both additions": (True, True),
+            "old model alone, both additions": (True, True)}.get(name, (False, False))
+        assert config["validation"]["evidence"]["enabled"] is (name != "new model, no check")
         assert config["validation"]["evidence"]["require_source_quote"] is True     # merged, not replaced
     assert len(seen) == len(gpu_day.RUNS)
 
