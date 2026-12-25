@@ -288,6 +288,18 @@ def test_a_run_with_lost_texts_gives_no_result(gpu_day, inputs, tmp_path, monkey
     assert (scores["texts_not_read"], scores["relation_recall"]) == (1, .5)
 
 
+def test_the_short_test_takes_texts_with_an_ending(gpu_day, inputs, tmp_path):
+    gold = json.loads(gpu_day.LABELS.read_text(encoding="utf-8"))
+    for row in gold["documents"]:
+        row["split"] = "tune"
+    gold["documents"][0]["relations"][0]["doubt"] = True
+    gold["documents"][1]["relations"][0]["events"][0]["status"] = "ended"
+    path = tmp_path / "g.json"
+    path.write_text(json.dumps(gold), encoding="utf-8")
+    texts, _ = gpu_day.texts_of_split(inputs[0], path, "tune", tmp_path / "short", 1)
+    assert [text.name for text in texts.iterdir()] == ["w02.txt"]
+
+
 def test_compressed_models_keep_their_own_names(gpu_day, tmp_path, monkeypatch):
     monkeypatch.setenv("SCHAIN_GGUF_DIR", str(tmp_path))
     monkeypatch.setenv("SCHAIN_PORT_OFFSET", "500")

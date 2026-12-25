@@ -198,7 +198,12 @@ def texts_of_split(source: Path, gold: Path, split: str, folder: Path,
                    limit: Optional[int] = None) -> tuple[Path, Path]:
     """The texts of one part and their labels, so that no GPU time goes to texts without a score."""
     labels = json.loads(gold.read_text(encoding="utf-8"))
-    labels["documents"] = [row for row in labels["documents"] if row.get("split", "test") == split][:limit]
+    rows = [row for row in labels["documents"] if row.get("split", "test") == split]
+    if limit:           # a short test should reach every step, also the reading and scoring of an ending
+        rows = sorted(rows, key=lambda row: not any(
+            event["status"] == "ended" for relation in row["relations"] if not relation.get("doubt")
+            for event in relation["events"]))[:limit]
+    labels["documents"] = rows
     texts = folder / "texts"
     texts.mkdir(parents=True, exist_ok=True)
     for row in labels["documents"]:
