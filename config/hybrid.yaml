@@ -33,7 +33,7 @@ relation_search:
     - '"{supplier}" "{customer}" supply ends OR cancelled OR replaced OR suspended OR terminated'
   results_per_query: 10
   documents_per_relation: 3        # read at most this many per relation, newest first
-  order: priority                  # or "oldest": the longest unconfirmed relations first
+  order: oldest                    # longest unconfirmed first; or "priority": four ranks together
   ended_share: 0.1                 # of the searches in UPDATE ask whether an ended relation restarted
 
 # Its own checkpoint, so it never mixes with an INGEST or EXPAND experiment.

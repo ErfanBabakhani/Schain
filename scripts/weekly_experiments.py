@@ -84,9 +84,10 @@ def main() -> int:
             f"Made-up worlds, {args.seeds} per setting; no result here is about real companies.",
             "The rules are compared on identical claims. They are not the systems they are named after.",
             "Our 90 days for an announced end without a date were chosen on this kind of world, in which "
-            "such ends come within 150 days. The rules marked '90 days' get the same limit.", ""]
+            "such ends come within 150 days. The rules marked '90 days' get the same limit; the rows "
+            "'SChain, 30 days' and 'SChain, 180 days' show how much the choice matters.", ""]
     for kind, title, ours in (("rules", "Temporal rule", "SChain"),
-                              ("search", f"Search for {args.budget} known relations per week", "targeted search")):
+                              ("search", f"Search for {args.budget} known relations per week", "oldest first")):
         report[kind] = {}
         for world, runs in collected[kind].items():
             gaps = differences(runs, ours, "macro_f1")

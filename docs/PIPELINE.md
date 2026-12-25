@@ -52,10 +52,11 @@ sent to the internet, and without `--input` no document is needed.
 2. **Supplier lists.** A pair that is gone from the new version of a list is reported and
    changes nothing. With `complete: true` in the column file it becomes `uncertain`, never
    `ended`, and the list may then be empty. A list that could not be read is not compared.
-3. **Search for known relations** (`--search N`). The N relations that need it most get one
-   neutral query and one about an ending. Four ranks count equally: days since the last
-   confirmation or search, place in the network, open doubt, and few sources. With
-   `relation_search.order: oldest` only the first one counts. A tenth of the searches asks
+3. **Search for known relations** (`--search N`). The N relations that nothing has confirmed
+   or looked at for longest get one neutral query and one about an ending. With
+   `relation_search.order: priority` four ranks count equally: this one, the place in the
+   network, open doubt, and few sources. On made-up worlds the simple order was a little
+   better in every setting, so it is the default. A tenth of the searches asks
    whether an important ended relation has started again (`ended_share`). The rules on
    private names are those of `HYBRID`, and both names must be public.
 4. **New companies** (`--discover`) continues the search of `EXPAND`.
@@ -70,8 +71,8 @@ graph as it could have been known here, the default as it could have been known 
 In both cases every number about a past day, also the count of sources, leaves later news out.
 
 `scripts/weekly_experiments.py` compares the temporal rule with the others in
-`schain/weekly/rules.py`, and the targeted search with "oldest first" and a random choice, on
-made-up worlds with a known truth.
+`schain/weekly/rules.py`, "oldest first" with the priority order and a random choice, and our
+limit of 90 days for an undated end with 30 and 180 days, on made-up worlds with a known truth.
 
 ## Expansion depth
 

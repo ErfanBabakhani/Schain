@@ -96,6 +96,8 @@ def _known_from(relations: list[Relation]) -> dict[str, date]:
 # Our own rule read in other ways: name -> (days for an undated planned end, states that hold).
 VARIANTS = {
     "SChain": (UNDATED_END_DAYS, {state for state, holds in HOLDS.items() if holds}),
+    "SChain, 30 days": (30, {state for state, holds in HOLDS.items() if holds}),
+    "SChain, 180 days": (180, {state for state, holds in HOLDS.items() if holds}),
     "SChain, undated plans stay": (None, {state for state, holds in HOLDS.items() if holds}),
     "SChain, contested left out": (UNDATED_END_DAYS, {"active", "ending"}),
 }
@@ -188,13 +190,13 @@ def compare_search(
     world: World = World(), seeds: range = range(5), *, budget: int = 5,
     seen: float = 0.35, search_recall: float = 0.8,
 ) -> dict[str, Any]:
-    """Experiment 2: the same rule with targeted, oldest-first, random or no search.
+    """Experiment 2: the same rule with an oldest-first, priority, random or no search.
 
     Without a search a report reaches the system in its week with probability ``seen``. A
     search of a relation finds each earlier report about it with ``search_recall``. The
     three ways to choose have the same number of relations per week.
     """
-    policies = {"targeted search": _targeted, "oldest first": _oldest, "random search": _random,
+    policies = {"oldest first": _oldest, "priority search": _by_priority, "random search": _random,
                 "no search": None}
     runs: dict[str, list[dict[str, Any]]] = {name: [] for name in policies}
     for seed in seeds:
@@ -210,7 +212,7 @@ def compare_search(
             "policies": _summary(runs), "runs": runs}
 
 
-def _targeted(states, checked, day, budget, rng) -> list[str]:
+def _by_priority(states, checked, day, budget, rng) -> list[str]:
     return [row["edge_key"] for row in rank_relations(states, day, checked=checked)[:budget]]
 
 

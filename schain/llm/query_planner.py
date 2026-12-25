@@ -32,7 +32,8 @@ Return JSON only:
 
 Rules:
 - Propose at most {max_categories} upstream material/component/service categories
-  that are plausible for THIS entity (OEM vs battery vs semiconductor vs mining).
+  that are plausible for THIS entity (manufacturer vs component maker vs
+  raw-material producer vs service provider).
 - Propose at most {max_queries} concrete web search queries targeting SUPPLIERS OF
   this entity (components, materials, parts, services, feedstock).
 - Include at least one high-yield document query when possible, such as:
@@ -96,7 +97,7 @@ def plan_upstream_queries(
     max_queries = int(retrieval.get("query_planner_max_queries", 12))
     used = used_queries or []
     model = str((config.get("llm") or {}).get("model") or "unknown")
-    prompt_version = "query_planner_v2"
+    prompt_version = "query_planner_v3"
     config_hash = hashlib.sha256(
         json.dumps(
             {"max_categories": max_categories, "max_queries": max_queries},

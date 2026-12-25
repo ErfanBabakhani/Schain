@@ -427,8 +427,9 @@ def test_no_report_no_answer_and_perfect_reports_are_understood():
 
 def test_both_searches_cost_the_same_and_help():
     result = compare_search(World(relations=40, weeks=40, end_rate=.02), range(1), budget=4)["policies"]
-    assert set(result) == {"targeted search", "oldest first", "random search", "no search"}
-    assert result["targeted search"]["accuracy"]["mean"] >= result["no search"]["accuracy"]["mean"]
+    assert set(result) == {"oldest first", "priority search", "random search", "no search"}
+    for name in ("oldest first", "priority search"):
+        assert result[name]["accuracy"]["mean"] >= result["no search"]["accuracy"]["mean"]
     assert set(HOLDS) == set(state_names())
 
 

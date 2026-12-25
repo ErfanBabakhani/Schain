@@ -173,7 +173,7 @@ def _plan(
     planned = {item["edge_key"] for item in plan}
     ended, settings = [], config.get("relation_search") or {}
     if rank is None:
-        rank, share = ORDERS[settings.get("order", "priority")], float(settings.get("ended_share", 0.0))
+        rank, share = ORDERS[settings.get("order", "oldest")], float(settings.get("ended_share", 0.0))
         ended = rank(rows, day, seeds=_seeds(connection), checked=checked,
                      states=("ended",))[:round(searches * share)]
     queue = rank(rows, day, seeds=_seeds(connection), checked=checked)
