@@ -146,7 +146,7 @@ Secrets and machine-specific values come from `.env`, never from the config file
 | Variable | Needed for |
 |---|---|
 | `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` | `--save` runs (any Neo4j 5.x; APOC not required) |
-| `LLM_API_BASE_URL`, `LLM_API_KEY` | another endpoint, or `llm.provider: api` |
+| `LLM_API_BASE_URL`, `LLM_API_KEY` | another endpoint (only used when `llm.base_url` is null), or `llm.provider: api` |
 | `NEON_DATABASE_URL` | distributed runs |
 | `BRAVE_SEARCH_API_KEY` | optional: the Brave backend for general-web search |
 | `SCHAIN_AUDIT_TRACE`, `SCHAIN_AUDIT_FULL_CONTENT` | optional: a per-run audit JSON beside the graph |

@@ -10,7 +10,7 @@ import hashlib
 import logging
 import math
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -18,6 +18,7 @@ import pandas as pd
 
 from ..checkpoint import atomic_write_parquet
 from ..config import storage_path
+from .production import production_state
 from .products import relation_state
 from .temporal import (
     DEFAULT_EXPANDABLE_STATES, STATE_COLUMNS, UNDATED_END_DAYS, as_of_date, day_of, observed_on, text_of,
@@ -302,6 +303,16 @@ def visible_facts(facts: pd.DataFrame, config: dict[str, Any]) -> pd.DataFrame:
     return facts[[known(row) for row in facts.to_dict("records")]]
 
 
+def _is_old(state: dict[str, Any], as_of: date, config: dict[str, Any]) -> Optional[bool]:
+    """Whether the last confirmation of a running relation is too old to rely on. No news is
+    not an ending, so this is a label beside the state and never changes it."""
+    days = (config.get("temporal") or {}).get("stale_after_days", 365)
+    if not days or state["supply_state"] not in ("active", "ending"):
+        return None
+    confirmed = day_of(state["last_confirmed"])
+    return confirmed is None or (as_of - confirmed).days > days
+
+
 def aggregate_edge_support(
     facts: pd.DataFrame,
     *,
@@ -371,6 +382,11 @@ def aggregate_edge_support(
             frontier_reason["supply_state"] = state["supply_state"]
             if eligible and state["supply_state"] not in expandable_states:
                 eligible, rejection = False, f"supply_{state['supply_state']}"
+        elif sample.get("relation") == "produces" and (config.get("temporal") or {}).get(
+                "production_states", True):
+            state.update(production_state(group_rows, as_of, (config.get("temporal") or {}).get(
+                "undated_end_days", UNDATED_END_DAYS)))
+        state["confirmation_is_old"] = _is_old(state, as_of, config)
         if eligible:
             logger.info(
                 "frontier-eligible edge: %s --%s--> %s docs=%d status=%s",

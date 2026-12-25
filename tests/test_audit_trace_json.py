@@ -156,7 +156,7 @@ def test_parser_failure_produces_valid_partial_audit(
     assert _run_cli_with_stub(
         monkeypatch, config_path, corpus,
         StubLLM(extraction="this is not extraction JSON"),
-    ) == 0
+    ) == 1
     summary = json.loads(capsys.readouterr().out)
     payload = json.loads(audit_path_for_graph(Path(summary["graph_export"])).read_text())
     assert payload["run"]["complete"] is False

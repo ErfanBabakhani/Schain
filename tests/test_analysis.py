@@ -42,7 +42,8 @@ def test_in_a_chain_every_company_cuts_off_all_before_it():
         "A": 3, "B": 2, "C": 1, "S": 0}
     # B lies on A-C and A-S, C on A-S and B-S, of (n-1)(n-2) = 6 ordered pairs.
     assert rows(CHAIN)["B"]["betweenness"] == pytest.approx(2 / 6)
-    assert result["cut_relations"][0] == {"supplier": "C", "customer": "S", "cuts_off": 3}
+    assert result["cut_relations"][0] == {
+        "supplier": "C", "customer": "S", "cuts_off": 3, "state": None, "last_confirmed": None}
     assert result["summary"]["mean_path_length"] == 2
     assert disruption.losses(CHAIN, ["C"]) == {
         "reachable": 0.0, "cut_off": 1.0, "largest_component": 0.5}
@@ -198,6 +199,24 @@ def test_a_small_loss_can_leave_a_destination_with_nothing():
     total = flows.summary(FLOWS)
     assert total["pairs_with_one_origin"] == 1
     assert total["pair_hhi_weighted"] == pytest.approx((0.54 * 100 + 1 * 5) / 105)
+
+
+def test_what_the_others_could_replace_depends_on_their_volume():
+    table = FLOWS.assign(**{"group:port": ["P", "Q", "P", "Q", "Q"]})
+    case = flows.scenario(table, {"origin": ["A"]})
+    more = {row["more"]: row for row in case["replacement"]}
+    # A sent 70 to X. B and C send 30 there, and 35 of the product in all.
+    assert more[1.0]["by_present_origins"] == pytest.approx(30 / 70)
+    assert more[1.0]["by_any_origin"] == pytest.approx(35 / 70)
+    assert more[0.1]["by_present_origins"] == pytest.approx(3 / 70)
+    assert case["pairs_hit"] == [{"destination": "X", "product": "corn", "lost": 70.0, "lost_share": 0.7}]
+    # Two things fail together: everything that names one of them is lost.
+    both = flows.scenario(table, {"origin": ["B"], "group:port": ["P"]})
+    assert both["lost_share"] == pytest.approx(100 / 105) and both["uncovered"] == [("X", "corn")]
+    assert flows.loss(FLOWS, ["B"])["replaceable"] == 1.0
+    for wrong in ({"origin": ["Z"]}, {"group:route": ["R"]}):
+        with pytest.raises(ValueError):
+            flows.scenario(table, wrong)
 
 
 @pytest.mark.parametrize("weight", [-1, "many", None])

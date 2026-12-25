@@ -27,6 +27,8 @@ Own rules:
 - `cuts_off`: how many suppliers depend on one company, read from the dominator tree.
 - The scenarios: `active` and `ending` relations count, `contested` and `uncertain` ones only
   in the scenarios that name them, a paused relation never.
+- Last week's suppliers followed as a fixed group; the label for relations without a
+  confirmation for 365 days.
 - `ranking_stability`: 10 to 30% of the relations left out, or as many false ones added.
 
 ## Grain (`schain/grain/`, `examples/grain/`)
@@ -37,14 +39,18 @@ Own rules:
 | News | USDA Agricultural Marketing Service, [Grain Transportation Report](https://www.ams.usda.gov/services/transportation-analysis/gtr) items, dataset `yqrm-f7hp` | read by the model, checked by code |
 | Which port belongs to which export region | USDA FGIS, [Export report region definitions](https://fgisonline.ams.usda.gov/F_DEC/exportRegionDefinitionTables0801.pdf) | used to link a named port to its region; the word list and the date rules for months without a year are our own |
 
-Own rules: the list of names under which the news mentions a region (`MENTIONS`); news enters
-the graph of its publication week and stays until the end date it states; a start date after
-publication makes an event "announced".
+Own rules: the list of names under which the news mentions a region (`MENTIONS`); an event
+belongs to the places in its own sentence or the title, and to those of the sentence before only
+if these name none; a date found elsewhere in the item is not used if it stands in the sentence
+of an event of another kind; words such as "could", "estimated" and "proposed" make a forecast; a
+start date after publication makes an event "announced"; disruptions, capacity, rules and set
+prices last until the stated end, a recovery at the same place, or 90 days.
 
 ## Tables (`schain/tabular.py`)
 
 No outside method. Own rules: columns are never guessed; a number like `1.234,5`, which can be
-read in two ways, is not read; `product_elsewhere_share` is an upper limit for replacement.
+read in two ways, is not read. Replacement assumes that every flow that is left can grow by a
+stated share (10 to 100%), because no table gives a spare capacity.
 
 ## Labels and scores (`docs/ANNOTATION_GUIDE.md`, `schain/validation/labelled.py`, `examples/labels/`)
 

@@ -258,6 +258,24 @@ def web(monkeypatch):
     return pages, asked
 
 
+def test_a_supplier_that_leaves_the_graph_still_counts_in_the_comparison(config, db, ontology, docs):
+    pytest.importorskip("networkx")
+    write(docs, "a.txt", "2026-11-30", SUPPLIES)
+    week(config, db, ontology, "2026-12-03", docs)
+    write(docs, "b.txt", "2026-12-08", ENDED)
+    _, changes, _ = week(config, db, ontology, "2026-12-10", docs)
+    # The graph of this week has no supplier left, so its own numbers cannot show the loss.
+    assert changes["resilience"]["last_weeks_suppliers_with_a_path"] == [1, 0]
+
+
+def test_a_relation_that_nothing_confirms_is_listed(config, db, ontology, docs):
+    write(docs, "a.txt", "2025-01-10", SUPPLIES)
+    _, changes, _ = week(config, db, ontology, "2026-12-03", docs)
+    assert [(row["supplier"], row["last_confirmed"]) for row in changes["old_confirmations"]] == [
+        ("Alpha Ltd", "2025-01-10")]
+    assert alpha(config).supply_state == "active"
+
+
 def test_the_search_finds_an_ending_once(config, db, ontology, docs, web):
     pages, asked = web
     config["relation_search"]["providers"] = ["google_news"]

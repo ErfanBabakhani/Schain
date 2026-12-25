@@ -4,6 +4,7 @@ from copy import deepcopy
 
 import pytest
 
+from schain.config import load_config
 from schain.expansion.queries import generate_queries
 from schain.kg.relation_evidence import (
     DIRECTION_AMBIGUOUS, DOWNSTREAM_EXPLICIT, UPSTREAM_EXPLICIT,
@@ -115,7 +116,9 @@ def test_upstream_body_survives_other_oem_headline():
 def test_oem_product_comparison_without_upstream_evidence_stays_filtered():
     result = candidate("Tesla and Rivian compare new electric models",
                        text="BorgWarner is mentioned in a list of automotive brands.")
-    assert classify_origin_relevance(result, "BorgWarner") == (False, "generic_result")
+    others = load_config("config/expansion.yaml")["expansion"]["other_companies"]
+    assert classify_origin_relevance(result, "BorgWarner", other_companies=others) == (
+        False, "generic_result")
 
 
 def test_configured_relation_cue_changes_discovery_eligibility():

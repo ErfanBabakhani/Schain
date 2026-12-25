@@ -15,7 +15,7 @@ import logging
 import re
 from difflib import SequenceMatcher
 from dataclasses import replace
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 from urllib.parse import urljoin, urlsplit
 
 import pandas as pd
@@ -387,7 +387,7 @@ def is_relevant(
 
 
 def relevance_settings(expansion: dict[str, Any]) -> dict[str, Any]:
-    """The relevance filter settings, with the optional EV vocabulary folded in.
+    """The relevance filter settings, with the optional industry vocabulary folded in.
 
     The vocabulary only widens this keyword list. It is never combined with entity names
     to generate queries: the fixed tier templates stay the only query mechanism.
@@ -437,18 +437,33 @@ def allowed_sites(config: dict[str, Any]) -> list[str]:
     return sorted({host for site in sites if (host := normalize_host(str(site)))})
 
 
-def limit_to_sites(query: str, provider: str, sites: list[str]) -> str:
-    """Ask the provider for these sites only, where it can. The results are checked anyway."""
-    if not sites or len(sites) > 8 or provider not in ("google_news", "general_web"):
+def excluded_sites(config: dict[str, Any]) -> list[str]:
+    """Hosts whose pages are never read."""
+    sites = ((config.get("expansion") or {}).get("retrieval") or {}).get("excluded_sites") or []
+    return sorted({host for site in sites if (host := normalize_host(str(site)))})
+
+
+def limit_to_sites(query: str, provider: str, sites: list[str], excluded: Sequence[str] = ()) -> str:
+    """Ask the provider for these sites only, or without the excluded ones, where it can. The
+    results are checked anyway."""
+    if provider not in ("google_news", "general_web"):
         return query
-    return f"{query} ({' OR '.join(f'site:{site}' for site in sites)})"
+    if 0 < len(sites) <= 8:
+        query = f"{query} ({' OR '.join(f'site:{site}' for site in sites)})"
+    if 0 < len(excluded) <= 8:
+        query = " ".join([query, *(f"-site:{site}" for site in excluded)])
+    return query
 
 
-def from_allowed_site(result: SearchResult, sites: list[str]) -> bool:
+def from_allowed_site(result: SearchResult, sites: list[str], excluded: Sequence[str] = ()) -> bool:
     url = result.canonical_source_url or (
         result.publisher_url if _is_google_wrapper(result.url) else result.url)
     host = normalize_host(url) if url else None
-    return not sites or bool(host) and any(host == site or host.endswith("." + site) for site in sites)
+
+    def among(hosts: Sequence[str]) -> bool:
+        return bool(host) and any(host == site or host.endswith("." + site) for site in hosts)
+
+    return (not sites or among(sites)) and not among(excluded)
 
 
 # --- retrieval ---------------------------------------------------------------------
@@ -645,7 +660,7 @@ async def retrieve_async(
     query_specs = build_escalation_queries(
         config, entity_name, tier, llm=llm, stages=stages, aliases=query_variants,
     )
-    sites = allowed_sites(config)
+    sites, excluded = allowed_sites(config), excluded_sites(config)
     stage_by_query = {
         " ".join((spec.get("query") or "").split()).casefold(): spec.get("escalation_stage")
         for spec in query_specs
@@ -653,7 +668,7 @@ async def retrieve_async(
     for spec in query_specs:
         query = spec["query"]
         for provider in spec.get("providers", []):
-            query = limit_to_sites(spec["query"], provider, sites)
+            query = limit_to_sites(spec["query"], provider, sites, excluded)
             stage_by_query.setdefault(
                 " ".join(query.split()).casefold(), spec.get("escalation_stage"))
             if provider not in PROVIDERS:
@@ -703,7 +718,7 @@ async def retrieve_async(
                                     query, state.DONE, count)
 
         cached = load_search_results(results_path, cached_ids)
-        combined = [result for result in cached + fresh if from_allowed_site(result, sites)]
+        combined = [result for result in cached + fresh if from_allowed_site(result, sites, excluded)]
         if cached_ids:
             logger.info("%d query result set(s) reused from a previous run", len(cached_ids))
         for rank, result in enumerate(combined, start=1):
@@ -824,10 +839,12 @@ async def retrieve_async(
                 relevant.append(result)
         origin_kept, origin_reasons = filter_origin_relevant(
             relevant, entity_name, aliases=aliases, policy=policy,
+            other_companies=expansion.get("other_companies") or (),
         )
         if fallback_results:
             await enrich_search_results(fallback_results, config, client=client)
-        usable = [r for r in origin_kept if is_usable_discovery_result(
+        # Again, because the address behind a news link is often known only now.
+        usable = [r for r in origin_kept if from_allowed_site(r, [], excluded) and is_usable_discovery_result(
             r, entity_name, min_chars_full=min_full, min_chars_snippet=40,
             aliases=variants, policy=policy,
         )]

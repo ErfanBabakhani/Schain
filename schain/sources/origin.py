@@ -1,25 +1,18 @@
 """Origin-aware relevance for EXPAND retrieval.
 
 A document retrieved for frontier entity E must meaningfully discuss E.
-Search-engine noise about other OEMs must not drive E's expansion.
+Search-engine noise about other buyers must not drive E's expansion.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from ..names import normalization_key
 from ..kg.relation_evidence import UPSTREAM_EXPLICIT, classify_supply_direction
 from .base import FULL_TEXT, SearchResult
 from .ranking import has_explicit_relation_language, mentions_entity_name
-
-# Titles that are mostly about other automotive brands often indicate drift.
-_OTHER_OEM_MARKERS = (
-    "tesla", "byd", "lucid", "rivian", "norton", "stellantis", "volkswagen",
-    "toyota", "ford", "gm ", "general motors", "hyundai", "kia ", "mercedes",
-    "audi", "porsche", "volvo", "polestar", "nio", "xpeng", "li auto",
-)
 
 
 def origin_name_variants(entity_name: str, aliases: Optional[dict[str, str]] = None) -> list[str]:
@@ -74,15 +67,15 @@ def _entity_near_supply_language(
     return False
 
 
-def _title_dominated_by_other_oems(title: str, entity_name: str) -> bool:
-    """Heuristic: title names other OEMs and does not name the origin entity."""
+def _title_is_about_others(title: str, entity_name: str, other_companies: Iterable[str]) -> bool:
+    """The headline names two or more other buyers of this industry, and not the origin entity.
+    The names come from the config (``expansion.other_companies``)."""
     title_norm = normalization_key(title or "")
     if not title_norm:
         return False
     if mentions_entity_name(title, entity_name):
         return False
-    hits = sum(1 for oem in _OTHER_OEM_MARKERS if mentions_entity_name(title, oem.strip()))
-    return hits >= 2
+    return sum(mentions_entity_name(title, str(name)) for name in other_companies) >= 2
 
 
 def classify_origin_relevance(
@@ -91,6 +84,7 @@ def classify_origin_relevance(
     *,
     aliases: Optional[dict[str, str]] = None,
     policy: Optional[dict[str, Any]] = None,
+    other_companies: Iterable[str] = (),
 ) -> tuple[bool, str]:
     """Return (keep, reason). reason is ok / no_entity_mention / weak_context / generic_result."""
     names = origin_name_variants(entity_name, aliases)
@@ -105,8 +99,8 @@ def classify_origin_relevance(
     if not (in_title or in_snippet or in_body):
         return False, "no_entity_mention"
 
-    if _title_dominated_by_other_oems(title, entity_name) and not in_title:
-        # A headline about several OEMs does not invalidate a named upstream
+    if not in_title and _title_is_about_others(title, entity_name, other_companies):
+        # A headline about several other buyers does not invalidate a named upstream
         # relationship in its body. Require explicit local direction for this
         # exception; mere mentions in unrelated product comparisons remain noise.
         if classify_supply_direction(entity_name, text, aliases=names, policy=policy) == UPSTREAM_EXPLICIT:
@@ -162,12 +156,14 @@ def filter_origin_relevant(
     *,
     aliases: Optional[dict[str, str]] = None,
     policy: Optional[dict[str, Any]] = None,
+    other_companies: Iterable[str] = (),
 ) -> tuple[list[SearchResult], dict[str, int]]:
     """Keep origin-relevant results; return (kept, reason_counts)."""
     kept: list[SearchResult] = []
     reasons: dict[str, int] = {}
     for result in results:
-        ok, reason = classify_origin_relevance(result, entity_name, aliases=aliases, policy=policy)
+        ok, reason = classify_origin_relevance(
+            result, entity_name, aliases=aliases, policy=policy, other_companies=other_companies)
         reasons[reason] = reasons.get(reason, 0) + 1
         if ok:
             kept.append(result)

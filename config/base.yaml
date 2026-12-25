@@ -12,7 +12,7 @@ llm:
   provider: local              # local = OpenAI-compatible server (vLLM) | api = hosted API
   model: Qwen/Qwen3-4B-Instruct-2507
   backend: vllm
-  base_url: http://localhost:8000/v1   # LLM_API_BASE_URL in .env overrides this
+  base_url: http://localhost:8000/v1   # null = take LLM_API_BASE_URL from .env instead
   enable_thinking: false       # sent to vLLM as chat_template_kwargs.enable_thinking
   temperature: 0.0
   # Ask the server for guaranteed-parseable JSON. Set false if the endpoint rejects it.
@@ -119,6 +119,12 @@ temporal:
   # "Will stop supplying" without a date is called ending for this many days and uncertain
   # after that; null keeps it ending until other news comes. 90 is our choice.
   undated_end_days: 90
+  # A running relation that nothing has confirmed for this many days gets the label
+  # "confirmation_is_old". The state stays as it is; null = no label.
+  stale_after_days: 365
+  # Read from the sentence whether a company makes a product now, or only plans to
+  # ("will build ... from 2028"). Fixed rules, no model (schain/kg/production.py).
+  production_states: true
   # Only suppliers in these states are expanded. "ended" and "uncertain" are kept in the
   # graph with their evidence but are not searched further.
   expandable_states: [active, ending, planned, contested]

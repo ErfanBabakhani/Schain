@@ -27,7 +27,7 @@ from .kg.facts import FACT_COLUMNS
 from .kg.support import (
     aggregate_edge_support, contextualize_facts, load_document_origins, visible_facts,
 )
-from .kg.temporal import STATE_COLUMNS, as_of_date
+from .kg.temporal import STATE_COLUMNS, as_of_date, text_of
 from .ontology import load_ontology
 
 logger = logging.getLogger(__name__)
@@ -835,7 +835,7 @@ def _build_nodes_and_edges(
                 "contested": contested,
             },
         }
-        if relation == "suppliesTo":
+        if relation == "suppliesTo" or relation == "produces" and text_of(fresh.get("supply_state")):
             edge["temporal"] = {key: json_safe(fresh.get(key)) for key in STATE_COLUMNS}
             edge["temporal"]["products"] = json.loads(edge["temporal"]["products"] or "[]")
         edges.append(edge)

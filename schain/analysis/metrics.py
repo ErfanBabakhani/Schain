@@ -58,7 +58,8 @@ def supply_graph(
         for node in (source, target):
             if node not in graph:
                 graph.add_node(node, name=names.get(node, {}).get("name") or node, seed=False)
-        graph.add_edge(source, target)
+        graph.add_edge(source, target, state=time.get("supply_state") or "active",
+                       last_confirmed=time.get("last_confirmed"))
     return graph
 
 
@@ -161,7 +162,9 @@ def structure(graph: nx.DiGraph) -> dict[str, Any]:
     return {
         "companies": companies,
         "cut_relations": [
-            {"supplier": graph.nodes[a]["name"], "customer": graph.nodes[b]["name"], "cuts_off": lost}
+            {"supplier": graph.nodes[a]["name"], "customer": graph.nodes[b]["name"], "cuts_off": lost,
+             "state": graph.edges[a, b].get("state"),
+             "last_confirmed": graph.edges[a, b].get("last_confirmed")}
             for (a, b), lost in sorted(
                 cut_relations.items(), key=lambda item: (-item[1], str(item[0])))
         ],

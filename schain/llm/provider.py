@@ -224,6 +224,10 @@ def build_llm(config: dict[str, Any]) -> LLMInterface:
     else:
         raise ValueError(f"unknown llm.provider {provider!r}; expected 'local' or 'api'")
 
+    if llm_config.get("base_url") and (other := os.environ.get("LLM_API_BASE_URL")) and (
+            other.rstrip("/") != str(base_url).rstrip("/")):
+        logger.warning("LLM_API_BASE_URL is ignored, because the config sets base_url; remove it "
+                       "there (null) to use the variable")
     logger.info(
         "llm provider=%s model=%s base_url=%s json_mode=%s structured_output=%s",
         provider, model, _public_endpoint(base_url),

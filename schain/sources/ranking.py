@@ -31,7 +31,7 @@ RELATION_KEYWORDS = (
 # "X supplies Y" title. Validation still decides acceptance later.
 SUPPLIER_LIST_CUES = (
     "main suppliers", "key suppliers", "major suppliers", "top suppliers",
-    "who supplies", "supplier list", "list of suppliers", "automotive suppliers",
+    "who supplies", "supplier list", "list of suppliers",
     "component suppliers", "parts suppliers",
 )
 
@@ -143,7 +143,7 @@ def discovery_candidate_is_meaningful(
         return False
     if direction != UPSTREAM_EXPLICIT and _has_negative_portal_language(result.title or ""):
         return False
-    # Broad EV vocabulary is useful for discovery, but a company update does not
+    # A broad industry vocabulary is useful for discovery, but a company update does not
     # become supply evidence merely because its footer links to a supplier portal.
     # Only navigation clauses are ignored; ordinary bilateral supply agreements
     # remain eligible for extraction even when deterministic direction is unknown.

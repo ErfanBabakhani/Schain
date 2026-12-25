@@ -157,9 +157,9 @@ def test_a_failing_run_reports_a_nonzero_exit_code(cli_config, corpus, monkeypat
         return FailingLLM()
 
     monkeypatch.setattr("schain.__main__.build_llm", build)
-    # the document fails, but the run itself completes and reports the failure
+    # Nothing could be read, so a script that calls this must not go on as if all were well.
     assert run_cli("ingest", "--config", str(cli_config), "--input", str(corpus),
-                   "--no-neo4j") == 0
+                   "--no-neo4j") == 1
 
 
 def test_an_unreachable_endpoint_is_reported_clearly(cli_config, corpus, monkeypatch, caplog):

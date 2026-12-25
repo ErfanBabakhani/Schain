@@ -35,6 +35,8 @@ STATE_COLUMNS = [
     "supply_state", "state_reason", "start_date", "end_date", "last_confirmed", "needs_review",
     # A pause or reduction that still holds, and the products as JSON (schain/kg/products.py).
     "change", "change_date", "products",
+    # True when nothing has confirmed a running relation for ``temporal.stale_after_days``.
+    "confirmation_is_old",
 ]
 
 Period = tuple[date, date]

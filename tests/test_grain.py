@@ -102,9 +102,8 @@ def test_a_start_after_publication_is_only_announced():
     ({"affected": ["N. TEXAS"]}, "an elevator in Dalhart, TX, in north-west Texas", []),
     ({"affected": [], "other_affected": ["Louisiana"]}, "truck parking in Louisiana", [])])
 def test_a_port_counts_for_its_official_region(named, text, regions):
-    item = {**ITEM, "title": "News", "description": f"{SENTENCE.replace('New Orleans', 'the city')} {text}."}
-    reply = answer(**{"affected": [], "other_affected": [], **named,
-                      "evidence": "On November 18, the Coast Guard restricted vessel traffic"})
+    item = {**ITEM, "title": "News", "description": f"Traffic was restricted at {text}."}
+    reply = answer(**{"affected": [], "other_affected": [], **named, "evidence": item["description"]})
     (event,), _ = events.check(reply, item, set(events.MENTIONS))
     assert event["affected"] == regions
 
@@ -120,6 +119,49 @@ def test_an_event_never_ends_before_it_starts(start, end, timing, expected):
     assert (event["start"], event["end"]) == expected
 
 
+def test_a_place_belongs_to_the_event_that_names_it():
+    item = {**ITEM, "title": "Port grants", "description": (
+        "Grants go to ten ports. In Freeport, a loader for rice will be replaced. It was built in 2001. "
+        "Other grants improve the ports near New Orleans. Railroads moved oats from Canada in October.")}
+    named = {"affected": ["S. TEXAS", "MISSISSIPPI R.", "CANADA"], "start_date": "", "end_date": ""}
+
+    def read(evidence, **more):
+        accepted, _ = events.check(answer(**{**named, "evidence": evidence, **more}), item,
+                                   {*events.MENTIONS, "CANADA"})
+        return (accepted[0]["affected"], accepted[0]["named_elsewhere"]) if accepted else ([], [])
+    assert read("In Freeport, a loader for rice will be replaced.") == (["S. TEXAS"], ["MISSISSIPPI R."])
+    assert read("It was built in 2001, for rice from Texas.") == ([], [])        # not in the text
+    assert read("Other grants improve the ports near New Orleans.") == (["MISSISSIPPI R."], ["S. TEXAS"])
+    # Canada sends the oats, and the tables know it only as a destination.
+    assert "CANADA" not in read("Railroads moved oats from Canada in October.")[0]
+
+
+@pytest.mark.parametrize("sentence, timing, expected", [
+    ("A tight barge supply near New Orleans could raise freight rates.", "announced", "forecast"),
+    ("At those rates, the fleet will shrink to 16,240 barges.", "in_effect", "forecast"),
+    ("The agency has proposed a longer suspension of the fees.", "announced", "forecast"),
+    ("China also announced that its fees would likewise be suspended.", "announced", "announced"),
+    ("The agency has two projects scheduled in May near New Orleans.", "announced", "announced"),
+    ("On November 18, traffic was restricted, which could last for weeks.", "in_effect", "in_effect"),
+    ("On November 18, the agency announced the suspension of its fees.", "announced", "in_effect"),
+    ("On November 18, the railroad announced it will end its service.", "announced", "announced")])
+def test_what_may_happen_is_a_forecast(sentence, timing, expected):
+    start = "November 18" if "November 18" in sentence else ""
+    (event,), _ = events.check(
+        answer(evidence=sentence, timing=timing, start_date=start, end_date=""),
+        {**ITEM, "description": sentence}, PLACES)
+    assert event["timing"] == expected
+
+
+def test_a_date_is_not_taken_from_another_event():
+    first, second = "On November 18, the river was closed near New Orleans.", "A grain elevator opened in Ohio."
+    reply = {"events": [answer(evidence=first, end_date="")["events"][0],
+                        answer(evidence=second, event_type="capacity", end_date="")["events"][0]]}
+    item = {**ITEM, "description": f"{first} {second}"}
+    closed, opened = events.check(reply, item, PLACES)[0]
+    assert (closed["start"], opened["start"]) == ("2026-11-18", None)
+
+
 def test_a_date_is_not_a_figure():
     sentence = "Since September 7, 2026, about 30 vessels a day wait near New Orleans, up 5 percent from 2025."
     (event,), _ = events.check(
@@ -128,13 +170,37 @@ def test_a_date_is_not_a_figure():
     assert event["numbers"] == ["30 vessels", "5 percent"]
 
 
+def test_a_lasting_event_stays_until_its_end_is_known():
+    def event(kind, published, **more):
+        return {"title": kind, "event_type": kind, "published": published, "timing": "in_effect",
+                "affected": ["MISSISSIPPI R."], "start": None, "end": None, "evidence": "text", **more}
+
+    def status(news, week, last):
+        return [(row["title"], row["status"]) for row in events.events_of_week(news, week, last)]
+    closed = event("disruption", "2026-11-05")
+    assert status([closed], "2026-11-12", "2026-11-05") == [("disruption", "no_end_given")]
+    assert status([closed], "2027-02-11", "2027-02-04") == []           # 90 days are over
+    opened = event("recovery", "2026-11-19")
+    assert status([closed, opened], "2026-11-12", "2026-11-05") == [("disruption", "no_end_given")]
+    assert status([closed, opened], "2026-11-19", "2026-11-12") == [("recovery", "new")]
+    fee, price = (event("cost", "2026-11-05", evidence=text) for text in (
+        "The port raised its fees.", "Diesel fell to $5."))
+    assert status([fee, price, event("demand", "2026-11-05")], "2026-11-12", "2026-11-05") == [
+        ("cost", "no_end_given")]
+    later = event("cost", "2026-10-29", start="2026-11-10", timing="announced", evidence="new tariffs")
+    assert [status([later], week, last) for week, last in (
+        ("2026-11-05", "2026-10-29"), ("2026-11-12", "2026-11-05"))] == [[], [("cost", "no_end_given")]]
+    guess = event("disruption", "2026-11-05", timing="forecast")
+    assert status([guess], "2026-11-05", None) == []
+
+
 def test_a_graph_never_knows_later_news():
-    news = [{"title": day, "published": day, "end": end} for day, end in (
+    news = [{"title": day, "event_type": "demand", "published": day, "end": end} for day, end in (
         ("2026-11-05", None), ("2026-11-05", "2026-12-01"), ("2026-11-19", None), ("2026-11-26", None))]
     known = events.events_of_week(news, "2026-11-19", "2026-11-12")
     assert [(event["published"], event["end"]) for event in known] == [
         ("2026-11-05", "2026-12-01"), ("2026-11-19", None)]
-    planned = {"title": "rates", "published": "2026-11-05", "start": "2027-01-01", "end": "2027-08-31"}
+    planned = {"title": "rates", "event_type": "cost", "published": "2026-11-05", "start": "2027-01-01", "end": "2027-08-31"}
     assert [bool(events.events_of_week([planned], week, last)) for week, last in (
         ("2026-11-05", None), ("2026-11-12", "2026-11-05"), ("2027-01-07", "2026-12-31"))] == [
         True, False, True]

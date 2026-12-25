@@ -128,6 +128,15 @@ def test_the_table_report_names_the_port_that_matters(tmp_path, capsys):
     # Steel also leaves through the south; hoses, wire and the second customer do not come from the north.
     assert north["product_elsewhere_share"] == 1 and south["pairs_without_any_origin"] == 3
     assert south["product_elsewhere_share"] == pytest.approx(400 / 500)
+    page = (tmp_path / "out/flows.md").read_text(encoding="utf-8")
+    assert "Scenario" not in page
+    assert main(["analyze", "--table", str(path), "--output", str(tmp_path / "out"),
+                 "--fail", "port=North"]) == 0
+    case = json.loads((tmp_path / "out/flows.json").read_text(encoding="utf-8"))["scenario"]
+    assert case["lost_share"] == north["lost_share"] and case["failing"] == {"group:port": ["North"]}
+    assert "## Scenario: port North fail together" in (tmp_path / "out/flows.md").read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="supplier, port"):
+        main(["analyze", "--table", str(path), "--output", str(tmp_path / "out"), "--fail", "harbour=North"])
     capsys.readouterr()
     assert main(["analyze", "--describe", str(path)]) == 0
     printed = capsys.readouterr().out

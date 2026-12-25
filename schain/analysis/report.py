@@ -93,6 +93,11 @@ def render(result: dict[str, Any], top: int = 10) -> str:
                           "betweenness": "betweenness", "suppliers": "suppliers",
                           "customers": "customers"}) if critical else
         "None: every supplier has a second known route or supplies a seed directly.",
+        "## Relations whose loss cuts suppliers off",
+        "They should be checked first, those with an old confirmation before the others.",
+        _table(result["cut_relations"][:top], {
+            "supplier": "supplier", "customer": "customer", "cuts_off": "suppliers cut off",
+            "state": "state", "last_confirmed": "last confirmed"}),
         "## Failure of a growing share of the suppliers",
         '"reachable" is the share of the original suppliers that still has a path; a failed '
         'supplier counts as lost. "cut off" is the share of the suppliers that did not fail '
@@ -159,20 +164,47 @@ def render_flows(result: dict[str, Any], top: int = 10) -> str:
     for name, rows in result["failures"].items():
         parts += [f"## If one {name} fails", _table(
             [{**row, "lost_share": _percent(row["lost_share"]),
-              "elsewhere": _percent(row["product_elsewhere_share"]),
+              "replaceable": _percent(row["replaceable"]),
               "pair_coverage": _percent(row["pair_coverage"])} for row in rows[:top]],
-            {"name": name, "lost_share": "volume lost", "elsewhere": "of it, product also made elsewhere",
+            {"name": name, "lost_share": "volume lost",
+             "replaceable": "of it, replaced if the customer's other suppliers deliver 25% more",
              "pairs_without_any_origin": "pairs left with nothing", "pair_coverage": "pairs still served"})]
+    if case := result.get("scenario"):
+        parts += [
+            "## Scenario: " + ", ".join(
+                f"{column.removeprefix('group:').replace('origin', 'supplier')} {name}"
+                for column, names in case["failing"].items() for name in names) + " fail together",
+            f"{_percent(case['lost_share'])} of the volume is lost. {case['pairs_without_any_origin']} "
+            f"of {case['pairs']} customer-product pairs are left with nothing.",
+            _table([{key: _percent(value) for key, value in row.items()} for row in case["replacement"]], {
+                "more": "the others deliver more", "by_present_origins": "replaced by the customer's own other suppliers",
+                "by_any_origin": "replaced by any supplier of the product"}),
+            _table([{**row, "lost_share": _percent(row["lost_share"])} for row in case["pairs_hit"][:top]], {
+                "destination": "customer", "product": "product", "lost": "lost volume",
+                "lost_share": "of its volume"})]
     return "\n\n".join([*parts, "## Limits", """\
 - The table is one layer: it does not show who supplies the suppliers.
-- "Also made elsewhere" is an upper limit. It ignores capacity, contracts, price and time.
+- "Replaced" assumes that every other supplier can deliver that much more. The table states no
+  spare capacity, and contracts, price and time are ignored.
 - Without quantities in the table, every row counts the same."""]) + "\n"
 
 
-def run_table(path: Path, folder: Path) -> int:
+def _failing(values: list[str], groups: list[str]) -> dict[str, list[str]]:
+    """``["port=A", "supplier=B"]`` as columns of the flow table with the names that fail."""
+    columns = {"supplier": "origin", **{group.removeprefix("group:"): group for group in groups}}
+    failing: dict[str, list[str]] = {}
+    for value in values:
+        kind, found, name = value.partition("=")
+        if not found or kind not in columns:
+            raise ValueError(f"--fail {value!r}: write one of {', '.join(columns)}, then = and the name")
+        failing.setdefault(columns[kind], []).append(name)
+    return failing
+
+
+def run_table(path: Path, folder: Path, fail: Optional[list[str]] = None) -> int:
     """The report of a weighted table with one layer. It stays on this machine."""
     from ..tabular import flows as read_flows
-    from .flows import pair_concentration, removal_curve, single_losses, summary
+    from .flows import pair_concentration, removal_curve, scenario, single_losses, summary
 
     table, groups = read_flows(path)
     failures = {}
@@ -182,6 +214,8 @@ def run_table(path: Path, folder: Path) -> int:
     result = {"summary": summary(table), "failures": failures,
               "pairs": pair_concentration(table).to_dict("records"),
               "removal_curve": removal_curve(table).to_dict("records")}
+    if fail:
+        result["scenario"] = scenario(table, _failing(fail, groups))
     folder.mkdir(parents=True, exist_ok=True)
     atomic_write_json(folder / "flows.json", json.loads(json.dumps(result, default=float)))
     (folder / "flows.md").write_text(render_flows(result), encoding="utf-8")

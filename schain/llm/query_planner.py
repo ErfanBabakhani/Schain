@@ -43,25 +43,8 @@ Rules:
 - Prefer queries with the entity name and category / report words.
 """
 
-# Deterministic fallback categories when the LLM is unavailable or returns junk.
-DEFAULT_CATEGORIES = {
-    "battery": [
-        "cathode active material", "precursor", "anode", "graphite", "electrolyte",
-        "separator", "lithium", "nickel", "cobalt", "manganese", "copper foil",
-        "aluminum foil",
-    ],
-    "semiconductor": [
-        "wafer", "foundry", "packaging", "substrates", "memory",
-        "fabrication materials", "specialty chemicals", "equipment",
-    ],
-    "automotive": [
-        "batteries", "battery cells", "semiconductor", "displays",
-        "thermal management", "tires", "braking systems", "seating",
-        "wiring harnesses", "steel", "aluminum", "rare earth", "motors",
-        "inverters", "e-axles",
-    ],
-    "default": ["component", "raw material", "parts", "materials", "modules"],
-}
+# Asked for when neither the model nor the config names what this company buys.
+GENERAL_CATEGORIES = ("component", "raw material", "parts", "materials", "modules")
 
 HIGH_YIELD_QUERY_TEMPLATES = (
     '"{entity}" supplier list',
@@ -81,24 +64,14 @@ def _cache_key(entity: str, model: str, prompt_version: str, config_hash: str) -
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
 
 
-def _heuristic_categories(entity_name: str) -> list[str]:
+def _heuristic_categories(entity_name: str, config: dict[str, Any]) -> list[str]:
+    """What such a company buys, from ``expansion.fallback_products``: the first group with a
+    word of the company's name."""
     lowered = entity_name.casefold()
-    if any(token in lowered for token in (
-        "battery", "catl", "panasonic", "samsung sdi", "lg energy", "l&f", "lf ",
-        "envision", "eve energy", "calb",
-    )):
-        return list(DEFAULT_CATEGORIES["battery"])
-    if any(token in lowered for token in (
-        "qualcomm", "tsmc", "semiconductor", "chip", "nxp", "infineon", "stmicro",
-        "renesas", "broadcom", "nvidia",
-    )):
-        return list(DEFAULT_CATEGORIES["semiconductor"])
-    if any(token in lowered for token in (
-        "bmw", "toyota", "tesla", "byd", "stellantis", "volkswagen", "ford",
-        "gm", "hyundai", "mercedes", "volvo", "rivian", "lucid",
-    )):
-        return list(DEFAULT_CATEGORIES["automotive"])
-    return list(DEFAULT_CATEGORIES["default"])
+    for group in (config.get("expansion") or {}).get("fallback_products") or []:
+        if any(str(word).casefold() in lowered for word in group.get("companies") or []):
+            return [str(product) for product in group.get("products") or []]
+    return list(GENERAL_CATEGORIES)
 
 
 def _high_yield_queries(entity_name: str, limit: int) -> list[str]:
@@ -144,7 +117,7 @@ def plan_upstream_queries(
         except (ValueError, OSError, AttributeError):
             pass
 
-    categories = _heuristic_categories(entity_name)[:max_categories]
+    categories = _heuristic_categories(entity_name, config)[:max_categories]
     category_queries = [
         f'"{entity_name}" {category} supplier'
         for category in categories

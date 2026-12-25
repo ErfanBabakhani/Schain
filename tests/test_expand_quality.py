@@ -187,9 +187,8 @@ def test_brembo_result_without_brembo_is_origin_irrelevant():
             "Supplier portals and sourcing software are also discussed without naming Brembo."
         ),
     )
-    ok, reason = classify_origin_relevance(result, "Brembo")
-    assert ok is False
-    assert reason in ("no_entity_mention", "generic_result", "weak_context")
+    ok, reason = classify_origin_relevance(result, "Brembo", other_companies=["Tesla", "Lucid"])
+    assert (ok, reason) == (False, "generic_result")
 
 
 def test_unrelated_global_fact_cannot_advance_brembo_frontier(ingest_config):

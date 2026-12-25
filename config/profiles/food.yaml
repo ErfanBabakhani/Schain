@@ -27,3 +27,11 @@ queries:                       # {entity} is the company to search for
   - '"{entity}" sustainable sourcing report suppliers'
 
 allowed_sites: []              # for example [reuters.com, world-grain.com]; empty = whole web
+excluded_sites: []             # never read
+
+fallback_products:             # searched for when the model gives no plan; no group fits = parts, materials
+  - companies: [mills, foods, bakery, barilla, bimbo]
+    products: [wheat, flour, corn, sugar, vegetable oil, packaging]
+
+other_companies: [nestle, kellogg, kraft heinz, danone, unilever, pepsico, mondelez, general mills,
+                  barilla, bimbo]   # a headline about two of these is not about the searched company

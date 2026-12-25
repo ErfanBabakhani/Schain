@@ -27,7 +27,7 @@ from ..run_config import snapshot_path
 from ..sources.base import SearchResult, build_client
 from ..sources.origin import origin_name_variants
 from ..sources.retrieve import (
-    PROVIDERS, _add_full_text, _company_aliases, _run_query, allowed_sites, append_search_results,
+    PROVIDERS, _add_full_text, _company_aliases, _run_query, allowed_sites, append_search_results, excluded_sites,
     document_kwargs_from_result, enrich_search_results, from_allowed_site, limit_to_sites,
     load_search_results, mentions_entity,
 )
@@ -50,7 +50,8 @@ def run_update(
     config.setdefault("temporal", {})["as_of"] = day.isoformat()
     settings = config.get("weekly") or {}
     folder = resolve_path(settings.get("output", "outputs/weekly")) / day.isoformat()
-    summary: dict[str, Any] = {"as_of": day.isoformat(), "folder": str(folder), "documents_failed": 0}
+    summary: dict[str, Any] = {"as_of": day.isoformat(), "folder": str(folder),
+                               "documents_processed": 0, "documents_failed": 0}
     details: dict[str, Any] = {"missing_from_lists": [], "pages_without_new_text": [],
                                "searched": [], "not_searched_private": []}
 
@@ -60,12 +61,14 @@ def run_update(
                                  document_date, checkpoint_manager, judge_llm, details)
         summary["ingest"] = ingest
         summary["documents_failed"] += ingest["documents_failed"]
+        summary["documents_processed"] += ingest["documents_processed"] + ingest["documents_skipped"]
     settle(config, connection)
 
     if searches:
         failed = search_again(config, connection, llm, ontology, driver, folder, day, searches,
                                judge_llm, details)
         summary["documents_failed"] += failed
+        summary["documents_processed"] += sum(row["documents_read"] for row in details["searched"]) - failed
         settle(config, connection)
     if discover:
         from ..expansion.loop import run_expand
@@ -76,6 +79,7 @@ def run_update(
         summary["discover"] = {key: expand.get(key) for key in (
             "documents_processed", "documents_failed", "facts", "stop_reason")}
         summary["documents_failed"] += int(expand.get("documents_failed") or 0)
+        summary["documents_processed"] += int(expand.get("documents_processed") or 0)
         settle(config, connection)
 
     changes = write_week(config, folder, day, details)
@@ -248,12 +252,12 @@ async def _find_reports(
     # The week is part of the key: next week the same words are a new search.
     key = f"{item['edge_key']}@{day.isoformat()}"
     cached, found, complete = [], [], True
-    sites = allowed_sites(config)
+    sites, excluded = allowed_sites(config), excluded_sites(config)
     async with build_client(concurrency.get("http_timeout_seconds", 20)) as client:
         for template in settings.get("queries") or []:
             words = template.format(supplier=item["subject_name"], customer=item["object_name"])
             for provider in settings.get("providers") or []:
-                query = limit_to_sites(words, provider, sites)
+                query = limit_to_sites(words, provider, sites, excluded)
                 options = sources.get(provider) or {}
                 if provider not in PROVIDERS or not options.get("enabled", False):
                     continue
@@ -275,7 +279,7 @@ async def _find_reports(
                                     state.DONE, len({result.url for result in batch}))
                 found += batch
         results = _on_time([result for result in load_search_results(path, cached) + found
-                            if from_allowed_site(result, sites)], day)
+                            if from_allowed_site(result, sites, excluded)], day)
         await _add_full_text(
             client, semaphore, results, sources,
             max_title_lookups=int(retrieval.get("max_title_lookups_per_entity", 3)))
@@ -283,7 +287,7 @@ async def _find_reports(
         append_search_results(results, path)
     names = [(item[side], origin_name_variants(item[side], aliases))
              for side in ("subject_name", "object_name")]
-    return [result for result in results if all(
+    return [result for result in results if from_allowed_site(result, [], excluded) and all(
         mentions_entity(result.document_text(), name, variants) for name, variants in names)], complete
 
 

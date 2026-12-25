@@ -219,6 +219,8 @@ _CATEGORY_WORDS = frozenset(
     "specialist specialized specialised unnamed undisclosed independent third-party single "
     "auto automotive car vehicle ev battery cell chip semiconductor electronics component "
     "components part parts raw material materials metal steel software technology logistics "
+    "food grain ingredient ingredients packaging chemical chemicals plastics textile fabric "
+    "drug pharmaceutical medical energy aerospace "
     "industrial industry equipment machinery tier one two three 1 2 3 first second "
     "tier-1 tier-2 tier-3 oem "
     "chinese japanese korean german french italian spanish american european asian indian "
@@ -705,6 +707,11 @@ def _token_overlap(left: str, right: str) -> float:
     return len(tokens_left & tokens_right) / max(1, len(tokens_left | tokens_right))
 
 
+_DENIAL = re.compile(
+    r"\b(?:not|never|neither|no longer|doesn't|does not|do not|did not|"
+    r"isn't|is not|are not|was not|were not|won't|will not|cannot|can't)\b")
+
+
 def recover_evidence_quote(
     row: dict[str, Any],
     document_text: str,
@@ -728,8 +735,17 @@ def recover_evidence_quote(
     ):
         return None, "model_evidence_missing_endpoints"
     claims_ending = text_of(row.get("extracted_status")) in CLOSED | {"planned_end"}
+    passages = _source_passages(document_text)
+    # The model closed the quote with a full stop where the source goes on. The words are
+    # exact, so the whole sentence is taken, with whatever follows, and judged as usual.
+    quote = normalize_evidence_text(model_evidence).rstrip(" .!?\"'\u201d\u2019")
+    whole = [passage for passage in passages if len(quote) >= 20 and re.search(
+        re.escape(quote) + r"(?!\w)", normalize_evidence_text(passage))]
+    if len(whole) == 1 and (claims_ending or not _DENIAL.search(
+            normalize_evidence_text(whole[0]).casefold())):
+        return whole[0], "whole_sentence_of_an_exact_quote"
     candidates: list[tuple[float, str]] = []
-    for passage in _source_passages(document_text):
+    for passage in passages:
         if not _surface_present(passage, subject_forms):
             continue
         if not _surface_present(passage, object_forms):
@@ -738,11 +754,7 @@ def recover_evidence_quote(
         # passage containing an explicit negative must never be used to repair a
         # positive assertion, even if it also contains the expected verb/endpoints.
         # "A no longer supplies B" is what a claimed ending looks like, not a denial.
-        if not claims_ending and re.search(
-            r"\b(?:not|never|neither|no longer|doesn't|does not|do not|did not|"
-            r"isn't|is not|are not|was not|were not|won't|will not|cannot|can't)\b",
-            normalize_evidence_text(passage).casefold(),
-        ):
+        if not claims_ending and _DENIAL.search(normalize_evidence_text(passage).casefold()):
             continue
         lexical_ok, _reason = lexical_relation_gate(
             str(row.get("relation") or ""),

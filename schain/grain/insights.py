@@ -64,10 +64,11 @@ def largest_changes(
                 "same_week_in_earlier_years": sum(usual) / len(usual) if usual else None,
                 "news": list(dict.fromkeys(
                     event["title"] for event in events_of_week(events, week, last)
-                    if name in event["affected"])),
+                    if name in event["affected"] and event["status"] != "no_end_given")),
                 # Not known in that week's graph; USDA often explains a change afterwards.
                 "news_a_week_later": list(dict.fromkeys(
-                    event["title"] for event in events if name in event["affected"]
+                    event["title"] for event in events
+                    if name in event["affected"] and event.get("timing") != "forecast"
                     and 0 < (date.fromisoformat(event["published"])
                              - date.fromisoformat(week)).days <= 7))})
     return sorted(rows, key=lambda row: (-abs(row["difference"]), row["week"], row[by]))[:top]
@@ -95,8 +96,23 @@ def report(
         "changes_by_region": largest_changes(flows, "origin", events, years),
         "changes_by_destination": largest_changes(flows, "destination", events, years),
         "changes_by_grain": largest_changes(flows, "product", events, years),
-        "events": len(events),
+        "news": _news(events, years[year]),
     }
+
+
+def _news(events: list[dict[str, Any]], weeks: list[str]) -> dict[str, Any]:
+    """How many events could enter the graphs, and which ones still last in the last week."""
+    known = [event for event in events if event["published"] <= weeks[-1]]
+    used = [event for event in known if event.get("timing") != "forecast"]
+    lasting = [event for event in events_of_week(events, weeks[-1], weeks[-2] if weeks[1:] else None)
+               if event["status"] != "new"]
+    return {
+        "events": len(events), "in_the_graphs": len(used), "forecasts": len(known) - len(used),
+        "after_the_last_week": len(events) - len(known),
+        "items_in_the_graphs": len({(event["published"], event["title"]) for event in used}),
+        "still_in_effect": [{key: event.get(key) for key in (
+            "title", "event_type", "affected", "published", "start", "end", "status")}
+            for event in lasting]}
 
 
 def _percent(value: Optional[float], sign: bool = False) -> str:
@@ -152,9 +168,11 @@ def render(result: dict[str, Any]) -> str:
                  row["largest_origin"], _percent(row["largest_share"]), row["links"],
                  _percent(row["links_shared_with_last_week"])] for row in result["weekly"][year]]),
         "## If one region fails",
-        _table(["region", "tonnes lost", "pairs left with no route", "pairs still served"],
+        _table(["region", "tonnes lost", "pairs left with no route", "pairs still served",
+                "of the loss, replaced if the pair's other regions ship 25% more"],
                [[row["origin"], _percent(row["lost_share"]), row["pairs_without_any_origin"],
-                 _percent(row["pair_coverage"])] for row in result["region_failure"]]),
+                 _percent(row["pair_coverage"]), _percent(row["replaceable"])]
+                for row in result["region_failure"]]),
         "## Largest destinations that used one region only",
         _table(["destination", "grain", "kt", "region"],
                [[row["destination"], row["product"], _kt(row["weight"]), row["largest_origin"]]
@@ -170,12 +188,24 @@ def render(result: dict[str, Any]) -> str:
               _percent(row["change"], True), _kt(row["same_week_in_earlier_years"]),
               "; ".join(row["news"]) or "-", "; ".join(row["news_a_week_later"]) or "-"]
              for row in rows])]
+    news = result["news"]
+    if news["events"]:
+        parts += ["## News in the graphs", (
+            f"{news['in_the_graphs']} events from {news['items_in_the_graphs']} news items. Not in the "
+            f"graphs: {news['forecasts']} forecasts, estimates or proposals, and "
+            f"{news['after_the_last_week']} events published after the last week. Older events that "
+            "still last in the last week:"),
+            _table(["event", "type", "names", "since", "until"],
+                   [[row["title"], row["event_type"], ", ".join(row["affected"]) or "-",
+                     row["start"] or row["published"], row["end"] or "no end given"]
+                    for row in news["still_in_effect"]])]
     parts += ["## Limits", """\
 - The table shows inspected exports, not what a country consumes or buys elsewhere.
 - A region that already ships to a country may lack the capacity to replace another one.
 - INTERIOR is cargo inspected inland. It is not one place, so it never "fails".
 - A missing link means no shipment in that week, not the end of a trade relation.
-- News and changes stand side by side. That does not show that one caused the other."""]
+- News and changes stand side by side. That does not show that one caused the other.
+- An event without a stated end is shown for 90 days at most. It may have ended earlier."""]
     return "\n\n".join(parts) + "\n"
 
 

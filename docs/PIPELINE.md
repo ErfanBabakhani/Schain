@@ -338,12 +338,20 @@ judge isolated entities, source truth or temporal validity. `python -m schain va
 is different: it measures overlap with an external reference dataset (see
 [EXTERNAL_DATASETS.md](EXTERNAL_DATASETS.md)), not precision.
 
+## Products over time
+
+For `produces` no model is asked about time. Fixed rules read the evidence sentence
+(`schain/kg/production.py`): "will build ... from 2028" is `planned`, "stopped making ..." is
+`ended`, anything else is `active`. `temporal.production_states: false` turns this off.
+
 ## Resilience analysis
 
 `python -m schain analyze --input <graph JSON> --output <folder>` reads an exported graph and
 writes `resilience.md`, `resilience.json`, `companies.csv` and a chart. It answers which
 companies are the only known link for others, what is left when suppliers or whole regions
-fail, and whether errors in the graph would change the ranking. Ended, planned and paused
+fail, which relations should be checked first, and whether errors in the graph would change the
+ranking. The weekly report also follows last week's suppliers as a fixed group, because one that
+leaves the graph would otherwise leave the numbers too. Ended, planned and paused
 relations are left out; `contested` and `uncertain` ones count only in scenarios of their
 own. `schain/analysis/flows.py` does the same for weighted tables with one layer, where
 paths and betweenness say nothing. [SOURCES.md](SOURCES.md) lists where each measure comes
@@ -362,7 +370,9 @@ Each supplier, customer and product gives one fact. Its evidence is the latest r
 file name and row number, its quantity is the sum, and the date of that row counts as the
 last confirmation. Rows that cannot be read are listed by number in the run summary.
 `python -m schain analyze --table orders.xlsx` reports concentration and what is lost when a
-supplier, or a port or route named under `groups`, fails.
+supplier, or a port or route named under `groups`, fails. `--fail port=NAME` adds a scenario;
+repeat it for things that fail together. It says who is hit and how much the other suppliers
+could replace if each delivered 10, 25, 50 or 100% more than now.
 
 ## Weekly grain graphs
 
@@ -370,9 +380,11 @@ supplier, or a port or route named under `groups`, fails.
 inspections table: export region to country, one edge per grain, with tonnes and carriers.
 `examples/grain/` holds eight weeks of 2024, 2025 and 2026; `--download FIRST:LAST` fetches
 others. With `--events` the model reads USDA's weekly news. An event is kept only with a
-sentence that stands in the text, a link to a region, grain or country only if the item
-mentions it, and it enters the graph of the week in which it was published. `insights.md`
-puts news and changes side by side and claims no cause.
+sentence that stands in the text. It is linked to a region, grain or country that this
+sentence or the title names, and enters the graph of the week in which it was published. A
+restriction, a tariff or a rule stays until its end, or for 90 days if none is stated; a sale
+or a weekly price does not. Forecasts, estimates and proposals are stored but enter no graph.
+`insights.md` puts news and changes side by side and claims no cause.
 
 ## Inspecting the graph in Neo4j
 

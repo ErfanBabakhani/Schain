@@ -130,9 +130,29 @@ expansion:
        hydroxide, carbonate, concentrate, MHP, matte, refinery, refining, smelter, mine,
        mining, extraction, ore, brine, spodumene, laterite]
 
+  # Categories to search for when the model gives no plan: the first group with a word that
+  # stands in the company's name. Without a group: components, materials, parts.
+  fallback_products:
+    - companies: [battery, catl, panasonic, samsung sdi, lg energy, l&f, "lf ", envision, eve energy, calb]
+      products: [cathode active material, precursor, anode, graphite, electrolyte, separator,
+                 lithium, nickel, cobalt, manganese, copper foil, aluminum foil]
+    - companies: [qualcomm, tsmc, semiconductor, chip, nxp, infineon, stmicro, renesas, broadcom, nvidia]
+      products: [wafer, foundry, packaging, substrates, memory, fabrication materials,
+                 specialty chemicals, equipment]
+    - companies: [bmw, toyota, tesla, byd, stellantis, volkswagen, ford, gm, hyundai, mercedes,
+                  volvo, rivian, lucid]
+      products: [batteries, battery cells, semiconductor, displays, thermal management, tires,
+                 braking systems, seating, wiring harnesses, steel, aluminum, rare earth, motors,
+                 inverters, e-axles]
+
+  # A headline that names two of these and not the searched company is about others.
+  other_companies: [tesla, byd, lucid, rivian, norton, stellantis, volkswagen, toyota, ford, gm,
+                    general motors, hyundai, kia, mercedes, audi, porsche, volvo, polestar, nio,
+                    xpeng, li auto]
+
   # An industry profile (config/profiles/, --profile) replaces the seeds, this vocabulary,
-  # the keywords and the queries below, and can limit the search to some sites
-  # (retrieval.allowed_sites).
+  # the two lists above, the keywords and the queries below. It can limit the search to some
+  # sites or leave some out (retrieval.allowed_sites, retrieval.excluded_sites).
 
   # Query limits resolve field by field, closest value wins:
   #     search.defaults  <  tier defaults  <  per-query override

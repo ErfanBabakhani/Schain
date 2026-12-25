@@ -120,7 +120,8 @@ def week_graph(
         key = f"Event:{event['id']}"
         nodes[key] = {"id": key, "type": "Event", "name": event["title"], **{
             field: event.get(field) for field in (
-                "event_type", "direction", "timing", "published", "start", "end", "numbers")}}
+                "event_type", "direction", "timing", "status", "published", "start", "end",
+                "numbers")}}
         for name in event.get("affected") or []:
             if name in kinds:
                 target = f"{kinds[name]}:{name}"

@@ -7,6 +7,7 @@ import pytest
 
 from schain import state
 from schain.__main__ import main
+from schain.llm.query_planner import GENERAL_CATEGORIES, _heuristic_categories
 from schain.config import apply_profile, load_config, resolve_tier_queries, seed_entities, storage_path
 from schain.hybrid import document_gaps, run_hybrid
 from schain.kg.relation_evidence import load_relation_evidence
@@ -129,6 +130,10 @@ def test_allowed_sites():
     assert from_allowed_site(result(wrapped, publisher_url="https://www.reuters.com"), sites)
     assert not from_allowed_site(result(wrapped), sites)
     assert from_allowed_site(result("https://any.example/a"), [])
+    assert not from_allowed_site(result("https://www.reuters.com/a"), [], sites)
+    assert from_allowed_site(result("https://any.example/a"), [], sites)
+    assert from_allowed_site(result(wrapped), [], sites)        # the address is not known yet
+    assert limit_to_sites("q", "general_web", [], ["a.com", "b.com"]) == "q -site:a.com -site:b.com"
     assert limit_to_sites("q", "general_web", sites) == "q (site:reuters.com)"
     assert limit_to_sites("q", "wikipedia", sites) == limit_to_sites("q", "general_web", []) == "q"
 
@@ -136,6 +141,12 @@ def test_allowed_sites():
 def test_a_profile_changes_the_search_and_nothing_else(tmp_path):
     config = load_config(REPO_ROOT / "config/expansion.yaml")
     profiled = apply_profile(config, REPO_ROOT / "config/profiles/food.yaml")
+    # No word of the car industry is left behind, neither in a plan nor in the headline check.
+    assert "tires" in _heuristic_categories("BMW Group", config)
+    assert _heuristic_categories("BMW Group", profiled) == list(GENERAL_CATEGORIES)
+    assert "wheat" in _heuristic_categories("General Mills", profiled)
+    assert "tesla" in config["expansion"]["other_companies"]
+    assert "tesla" not in profiled["expansion"]["other_companies"]
     assert seed_entities(profiled)[0] == "General Mills" and "Toyota" not in seed_entities(profiled)
     queries = [spec["query"] for spec in resolve_tier_queries(profiled, 0)]
     assert '"{entity}" ingredient suppliers' in queries and len(queries) == 6

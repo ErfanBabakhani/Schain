@@ -93,7 +93,8 @@ def apply_profile(config: dict[str, Any], path: str | Path) -> dict[str, Any]:
     Its seeds, vocabulary and queries replace the ones of the config instead of adding to them.
     """
     profile = _read_yaml(resolve_path(path))
-    allowed = {"description", "seeds", "vocabulary", "keywords", "queries", "allowed_sites"}
+    allowed = {"description", "seeds", "vocabulary", "keywords", "queries", "allowed_sites",
+               "excluded_sites", "fallback_products", "other_companies"}
     if unknown := set(profile) - allowed:
         raise ValueError(f"{Path(path).name}: a profile cannot set {', '.join(sorted(map(str, unknown)))}")
     config = copy.deepcopy(config)
@@ -111,8 +112,12 @@ def apply_profile(config: dict[str, Any], path: str | Path) -> dict[str, Any]:
         for tier in ((expansion.get("search") or {}).get("tiers") or {}).values():
             if tier.get("expand", True):
                 tier["queries"] = [{"query": query} for query in queries]
-    if "allowed_sites" in profile:
-        expansion.setdefault("retrieval", {})["allowed_sites"] = profile["allowed_sites"]
+    for key in ("allowed_sites", "excluded_sites"):
+        if key in profile:
+            expansion.setdefault("retrieval", {})[key] = profile[key]
+    # Names and products of one industry are wrong for another, so they never stay behind.
+    for key in ("fallback_products", "other_companies"):
+        expansion[key] = profile.get(key) or []
     return config
 
 

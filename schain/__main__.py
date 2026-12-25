@@ -190,6 +190,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Excel or CSV table with one layer; <table>.columns.yaml names its columns")
     source.add_argument("--describe", type=Path, metavar="TABLE",
                         help="print only the sheet and column names of a table")
+    analyze.add_argument("--fail", action="append", default=[], metavar="KIND=NAME",
+                         help="with --table: a supplier, or a group of the column file such as a port, that "
+                              "fails; repeat it for things that fail together")
     analyze.add_argument("--output", type=Path, default=Path("outputs/analysis"), help="report folder")
     analyze.add_argument("--as-of", type=date.fromisoformat, default=None, metavar="YYYY-MM-DD")
     analyze.add_argument("--recent-days", type=int, default=365,
@@ -298,7 +301,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         try:
             from .analysis.report import run as run_analysis, run_table
             if args.table:
-                return run_table(args.table, args.output)
+                return run_table(args.table, args.output, args.fail)
         except ImportError as error:
             logger.error('%s. Install the analysis tools: pip install "schain[analysis]"', error)
             return 2
@@ -569,6 +572,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         summary.get("elapsed_seconds"),
     )
     print(json.dumps(summary, indent=2, default=str))
+    if summary.get("documents_failed") and not (
+            summary.get("documents_processed") or summary.get("documents_skipped")):
+        logger.error("no document could be read; %s failed, see the messages above",
+                     summary["documents_failed"])
+        return 1
     return 0
 
 

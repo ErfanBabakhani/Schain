@@ -12,7 +12,9 @@ from schain.ingest import run_ingest
 from schain.kg.entity_types import company_type_hint
 from schain.kg.resolve import MAX_KNOWN_CANDIDATES, _likely_known
 from schain.kg.temporal import publication_date_in_text
-from schain.kg.validate import _sentence_around, _surface_present, is_generic_company_phrase
+from schain.kg.validate import (
+    _sentence_around, _surface_present, is_generic_company_phrase, recover_evidence_quote,
+)
 from schain.llm.adjudication import adjudicate_supply_direction, company_meant
 from schain.pipeline import process_document
 
@@ -170,6 +172,20 @@ def test_a_country_cannot_become_a_supplier(read):
     accepted, rejected = read(sentence, Reading("Germany", "BMW", sentence))
     assert accepted.empty
     assert "country_not_company" in rejected.iloc[0]["rejection_reason"]
+
+
+@pytest.mark.parametrize("text, quote, whole", [
+    ("Alpha supplies seats to Ford, its largest customer. Beta makes glass.",
+     "Alpha supplies seats to Ford.", "Alpha supplies seats to Ford, its largest customer."),
+    # What the model left out may turn the meaning around.
+    ("Alpha supplies seats to Ford, but it will not after May.", "Alpha supplies seats to Ford.", None),
+    # It stands twice, or it is another word.
+    ("Alpha supplies seats to Ford, again. Alpha supplies seats to Ford, too.",
+     "Alpha supplies seats to Ford.", None),
+    ("Alpha supplies seats to Fordham, a dealer.", "Alpha supplies seats to Ford.", None)])
+def test_a_quote_that_stops_too_early_becomes_the_whole_sentence(text, quote, whole):
+    row = {"subject_mention": "Alpha", "object_mention": "Ford", "relation": "suppliesTo", "evidence": quote}
+    assert recover_evidence_quote(row, text, policy={})[0] == whole
 
 
 MARKED = "This plant also supplies engine parts to Ford."

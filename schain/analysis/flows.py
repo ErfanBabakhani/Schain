@@ -14,6 +14,7 @@ from typing import Any, Collection, Optional
 import pandas as pd
 
 PAIR = ["destination", "product"]
+SPARE = (0.1, 0.25, 0.5, 1.0)       # how much more the others deliver, in ``scenario``
 
 
 def _checked(flows: pd.DataFrame) -> pd.DataFrame:
@@ -65,24 +66,70 @@ def summary(flows: pd.DataFrame) -> dict[str, Any]:
 
 
 def loss(flows: pd.DataFrame, failing: Collection[Any], column: str = "origin") -> dict[str, Any]:
-    """What disappears when all flows with ``failing`` in ``column`` stop together.
-
-    Nothing is rerouted. ``product_elsewhere_share`` is the part of the lost weight whose
-    product also comes from an origin with a flow left: the most that could be replaced
-    if those origins had the capacity, which the table does not say.
-    """
+    """What disappears when all flows with ``failing`` in ``column`` stop together."""
     flows = _checked(flows)
-    total, failed = flows["weight"].sum(), flows[column].isin(set(failing))
+    return {"failing": sorted(set(failing), key=str),
+            **_loss(flows, flows[column].isin(set(failing)))}
+
+
+def scenario(flows: pd.DataFrame, failing: dict[str, Collection[Any]]) -> dict[str, Any]:
+    """The loss when several things fail together, e.g. ``{"origin": [...], "group:port": [...]}``,
+    and how much of it the others could replace if each delivered more than now."""
+    flows = _checked(flows)
+    failed = pd.Series(False, index=flows.index)
+    for column, names in failing.items():
+        if column not in flows.columns:
+            raise ValueError(f"the table has no column for {column.removeprefix('group:')!r}")
+        if unknown := set(names) - set(flows[column]):
+            raise ValueError(f"not in the table: {', '.join(sorted(map(str, unknown)))}")
+        failed |= flows[column].isin(set(names))
+    return {
+        "failing": {column: sorted(names, key=str) for column, names in failing.items()},
+        **_loss(flows, failed),
+        "replacement": [{"more": more, **_replaceable(flows, failed, more)} for more in SPARE],
+        "pairs_hit": _pairs_hit(flows, failed)}
+
+
+def _replaceable(flows: pd.DataFrame, failed: pd.Series, more: float) -> dict[str, Optional[float]]:
+    """The share of the lost weight that is covered if every flow that is left can grow by
+    ``more`` (0.25 = a quarter): from origins that already serve the same destination with the
+    product, and from any origin of the product. An assumption, since no table states a
+    spare capacity; contracts, price and time are ignored. Own measure."""
+    lost, left = flows[failed], flows[~failed]
+    if lost.empty:
+        return {"by_present_origins": None, "by_any_origin": None}
+
+    def covered(key: Any) -> float:
+        gone, rest = (part.groupby(key)["weight"].sum() for part in (lost, left))
+        spare = rest.reindex(gone.index).fillna(0.0) * more
+        return float(gone.clip(upper=spare).sum() / gone.sum())
+
+    return {"by_present_origins": covered(PAIR), "by_any_origin": covered("product")}
+
+
+def _pairs_hit(flows: pd.DataFrame, failed: pd.Series, top: int = 20) -> list[dict[str, Any]]:
+    """The destinations and products that lose most."""
+    whole, gone = (part.groupby(PAIR)["weight"].sum() for part in (flows, flows[failed]))
+    rows = [{**dict(zip(PAIR, pair)), "lost": float(weight), "lost_share": float(weight / whole[pair])}
+            for pair, weight in gone.items()]
+    return sorted(rows, key=lambda row: (-row["lost"], row["destination"], row["product"]))[:top]
+
+
+def _loss(flows: pd.DataFrame, failed: pd.Series) -> dict[str, Any]:
+    """Nothing is rerouted. ``product_elsewhere_share`` is the part of the lost weight whose
+    product has any other origin left. It says nothing about amounts, so read it together
+    with ``replaceable``: what is covered if every flow that is left grows by a quarter."""
+    total = flows["weight"].sum()
     left = set(flows.loc[~failed, "product"])
     lost = flows[failed]
     before = set(flows[PAIR].itertuples(index=False, name=None))
     after = set(flows.loc[~failed, PAIR].itertuples(index=False, name=None))
     return {
-        "failing": sorted(set(failing), key=str),
         "lost_share": float(lost["weight"].sum() / total) if total else 0.0,
         "product_elsewhere_share": (
             float(lost.loc[lost["product"].isin(left), "weight"].sum() / lost["weight"].sum())
             if len(lost) else None),
+        "replaceable": _replaceable(flows, failed, 0.25)["by_present_origins"],
         "pairs": len(before), "pairs_without_any_origin": len(before - after),
         "pair_coverage": len(after) / len(before) if before else None,
         "uncovered": sorted(before - after),
@@ -101,7 +148,7 @@ def single_losses(
                               if key != "failing"}}
             for name in sorted(set(flows[column]) - {*keep, ""})]
     if not rows:
-        return pd.DataFrame(columns=[column, "lost_share", "product_elsewhere_share", "pairs",
+        return pd.DataFrame(columns=[column, "lost_share", "product_elsewhere_share", "replaceable", "pairs",
                                      "pairs_without_any_origin", "pair_coverage", "uncovered"])
     return pd.DataFrame(rows).sort_values(
         ["lost_share", column], ascending=[False, True], ignore_index=True)
