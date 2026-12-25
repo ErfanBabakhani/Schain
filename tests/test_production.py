@@ -32,6 +32,10 @@ from schain.kg.support import aggregate_edge_support
     ("ACME manufactured batteries until 2020.", "batteries", "ended"),
     ("ACME will no longer make tyres after 2027.", "tyres", "planned_end"),
     ("ACME stopped manufacturing batteries at the X plant but continues at Y.", "batteries", "active"),
+    ("ACME stopped making batteries, but Beta continues at Plant Y.", "batteries", "ended"),
+    ("ACME stopped making batteries in Ohio, but ACME continues at Plant Y.", "batteries", "active"),
+    ("ACME stopped making batteries in Ohio, while its plant in Leipzig continues to make them in series.",
+     "batteries", "active"),
     ("ACME stopped making sedans and continues to make trucks in Ohio.", "sedans", "ended")])
 def test_the_sentence_says_whether_a_product_is_made_now(sentence, product, expected):
     assert production_status(sentence, [product]) == expected

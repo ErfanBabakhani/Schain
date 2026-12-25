@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import importlib.util
 import json
 import re
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from schain.__main__ import main
 from schain.documents import make_document
@@ -305,10 +307,38 @@ def test_compressed_models_keep_their_own_names(gpu_day, tmp_path, monkeypatch):
     monkeypatch.setenv("SCHAIN_PORT_OFFSET", "500")
     entry = gpu_day.SERVERS["new with judge"][0]
     command = gpu_day.serve_command(*entry)
-    assert command[0] == "llama-server" and command[command.index("--alias") + 1] == "Qwen3.6-35B-A3B-UD-Q4_K_M"
+    assert command[0] == "llama-server" and command[command.index("--alias") + 1] == "Qwen3.6-35B-A3B-UD-Q6_K"
     text = gpu_day.write_config(tmp_path / "run", "new with judge", {}, False).read_text(encoding="utf-8")
-    assert "model: Qwen3.6-35B-A3B-UD-Q4_K_M" in text and "localhost:8500" in text and "localhost:8501" in text
+    assert "model: Qwen3.6-35B-A3B-UD-Q6_K" in text and "localhost:8500" in text and "localhost:8501" in text
     assert "reasoning_effort: low" in text
+
+
+def test_other_weights_under_the_same_name_are_another_model(gpu_day, inputs, tmp_path, monkeypatch):
+    monkeypatch.setenv("SCHAIN_GGUF_DIR", str(tmp_path))
+    file = tmp_path / gpu_day.GGUF[gpu_day.OLD]
+    seen = []
+    for content in (b"one", b"one", b"two"):
+        if not file.exists() or file.read_bytes() != content:
+            file.write_bytes(content)
+        seen.append(gpu_day.fingerprint("old model alone", {"labels": None})["models"])
+    assert seen[0] == seen[1] != seen[2]
+    assert hashlib.sha256(b"two").hexdigest() in seen[2][0]
+    # The checksum is read from its note, not made again for every run.
+    note = tmp_path / f"{file.name}.sha256"
+    note.write_text(note.read_text().replace(hashlib.sha256(b"two").hexdigest(), "kept"))
+    assert gpu_day.weights(gpu_day.OLD) == "kept"
+
+
+def test_every_run_reads_the_final_states_on_one_day(gpu_day, tmp_path):
+    def day(name, settings, weekly):
+        path = gpu_day.write_config(tmp_path / name, "old", settings, weekly)
+        return yaml.safe_load(path.read_text(encoding="utf-8"))["temporal"]
+
+    assert day("a", {}, False) == {"as_of": gpu_day.AS_OF}
+    assert day("b", gpu_day.PRODUCTS, False) == {"as_of": gpu_day.AS_OF, "read_products_and_changes": True}
+    assert day("c", {}, True)["as_of"] is None        # every week has its own day
+    newest = max(row["published_at"] for row in json.loads(gpu_day.LABELS.read_text(encoding="utf-8"))["documents"])
+    assert newest <= gpu_day.AS_OF
 
 
 def test_only_our_own_gpu_memory_counts(gpu_day, monkeypatch):

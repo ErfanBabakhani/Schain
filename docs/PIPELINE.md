@@ -52,7 +52,8 @@ sent to the internet, and without `--input` no document is needed.
 2. **Supplier lists.** A pair that is gone from the new version of a list is reported and
    changes nothing. With `complete: true` in the column file it becomes `uncertain`, never
    `ended`, and the list may then be empty. A list that could not be read is not compared, and
-   the report names the rows that could not be read. When an older content of a list comes back,
+   the report names the rows that could not be read. A list with such a row takes nobody off;
+   the next one without a gap is compared with the last one without a gap. When an older content of a list comes back,
    this counts as a new version of that day. A list that did not change confirms nothing.
 3. **Search for known relations** (`--search N`). The N relations that nothing has confirmed
    or looked at for longest get one neutral query and one about an ending. With
@@ -238,8 +239,9 @@ complete source sentence, taken from the document by code; the model's own quote
   `uncertain`, and needs review when one of the models read an ending. An ending of unclear
   scope never ends the relation. When it is due and no newer supply is reported, the relation
   is `uncertain`.
-- A renewal for a later date does not show supply before that date. If nothing else is known,
-  the relation is `uncertain` until then.
+- A renewal for a later date does not show supply before that date, and that the date has
+  passed does not show that supply began. If nothing else is known, or if supply was announced
+  to stop before that date, the relation is `uncertain` until a source reports supply.
 - An event date is kept only if the evidence sentence states it, otherwise it stays empty.
   The answers of both models stay in `extracted_date` and `judged_date`.
 - A publication date given later (`--document-date`) corrects a document that was already
@@ -374,10 +376,12 @@ repeat is the default; `--only NAME --repeats 3` adds repeats where two runs are
 
 Each run keeps every question and answer of the models and records its time, its model calls and
 the largest GPU memory of its own servers. The models run on vLLM; with `SCHAIN_GGUF_DIR` set they
-run on llama.cpp with compressed weights, and the results carry the names of those files.
+run on llama.cpp with compressed weights, and the results carry the names and the checksums of
+those files. The final states are read on one fixed day in every run.
 
 The main scores are counted over all labels: F1 of the relations, F1 of the statuses, F1 of the
-products, and the accuracy of the final states. Scores that look only at the relations a run
+products, and the accuracy of the final states. An event that a run leaves as `uncertain` counts
+as found and is never right; `found_as_uncertain` says how many there were. Scores that look only at the relations a run
 found are kept under `conditional`, because a run that finds less can look better there.
 Everything is chosen on the "tune" part of the labels. `--final NAME` then runs the chosen one,
 the old system and the baseline on the "test" part, and refuses a second choice.

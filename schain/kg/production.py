@@ -12,7 +12,7 @@ import re
 from datetime import date
 from typing import Any, Iterable, Optional
 
-from .temporal import UNDATED_END_DAYS, dates_in, day_of, observed_on, supply_state, text_of
+from .temporal import UNDATED_END_DAYS, contains_name, dates_in, day_of, observed_on, supply_state, text_of
 
 _MAKING = r"(?:produc\w+|manufactur\w+|mak(?:e|ing)|build(?:ing)?|assembl\w+)"
 _MADE = r"(?:made|built|produced|manufactured|assembled)"
@@ -45,10 +45,27 @@ _ONE_PLACE = re.compile(
     r"|\bin\s+(?:the\s+)?(?!(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Q\d|H\d|Spring|Summer|Autumn|Winter))[A-Z]")
 _GOES_ON = re.compile(
     r"\bcontinu(?:es?|ed|ing)(?:\s+(?:to\s+\w+|production|\w+ing))?(?:\s+(?:it|them|this))?\s+(?:at|in|elsewhere)\b", re.I)
+# The company itself ("but continues at Y", "it", "its plant in Y") or the work goes on.
+_ITSELF = re.compile(
+    r"(?:it|they|the (?:company|group|firm|maker|manufacturer)|(?:its|their)\b.*"
+    r"|(?:the\s+)?(?:production|manufacture|manufacturing|assembly|output|work)\b.*)?"
+    r"\s*(?:(?:still|will|also)\s*)*", re.I)
+_NEW_CLAUSE = re.compile(r"[;,]|\b(?:and|but|while|whereas|although|though|because|as)\b", re.I)
 _NOT_YET = re.compile(r"\b(?:not|never)(?: yet)?\s+$", re.I)
 _PRODUCTION_OF = re.compile(r"\b(?:production|manufacture|manufacturing|assembly) of\s+(?:\w+\s+){0,2}$", re.I)
 # Another statement stands between the phrase and the product: "stopped making A and now makes B".
 _OTHER = re.compile(r"\b(?:but|while|now|currently|makes|produces|builds|manufactures|assembles)\b|;", re.I)
+
+
+def _goes_on(text: str, first: int) -> bool:
+    """Whether the same company goes on elsewhere, read after the ending that starts at ``first``."""
+    for match in _GOES_ON.finditer(text, first):
+        *before, who = _NEW_CLAUSE.split(text[first:match.start()])
+        name = re.split(r"['\u2019]s?\b", who)[0].strip()
+        if not before or _ITSELF.fullmatch(who.strip()) or (
+                name and contains_name(text[:first], name)):
+            return True
+    return False
 
 
 def production_status(evidence: str, names: Iterable[Any]) -> str:
@@ -67,10 +84,9 @@ def _read(evidence: str, names: Iterable[Any]) -> tuple[str, str]:
     start, end = min(places)
 
     def ending(status: str, first: int) -> tuple[str, str]:
-        rest = text[first:]
         if status not in ("ended", "planned_end"):
             return status, "relation"
-        if _GOES_ON.search(rest):
+        if _goes_on(text, first):
             return "active", "relation"
         # The place stands beside the phrase; a later one belongs to something else.
         near = re.split(r"[;,]|\b(?:and|but|while)\b", text[min(first, start):])

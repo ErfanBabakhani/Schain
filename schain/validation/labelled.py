@@ -293,6 +293,7 @@ _ENDINGS = ("ended", "planned_end")
 def _count_one(counts: Counter, side: str, status: Any, product: Any, change: Any) -> None:
     """One labelled ("wanted") or found event, whether it has a partner or not."""
     counts[f"status:{status}:{side}"] += 1
+    counts[f"events_{side}"] += 1
     counts[f"product_{side}"] += bool(_words(product))
     counts[f"change_{side}"] += text_of(change) in CHANGES
 
@@ -327,7 +328,8 @@ def _totals(parts: Iterable[dict[str, Any]]) -> dict[str, Any]:
                        counts[f"status:{status}:wanted"]) for status in SUPPLY_STATUSES}
     # A status that is only found, never labelled, counts too: every one of its events is wrong.
     present = [row["f1"] for row in per_status.values() if row["wanted"] or row["found"]]
-    all_events = [sum(row[part] for row in per_status.values()) for part in ("right", "found", "wanted")]
+    right = sum(row["right"] for row in per_status.values())
+    stated = sum(row["found"] for row in per_status.values())
 
     def share(part: str, whole: str) -> Optional[float]:
         return counts[part] / counts[whole] if counts[whole] else None
@@ -339,7 +341,10 @@ def _totals(parts: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "names": _b_cubed(names),
         # Over all labelled and all found events, also those of missed and of invented relations.
         "events": {
-            "status": _rates(*all_events),
+            # An event that is found as "uncertain", or without a status, is never right. It counts
+            # as found, so that nobody gains by not deciding, and has no class of its own below.
+            "status": _rates(right, counts["events_found"], counts["events_wanted"]),
+            "found_as_uncertain": counts["events_found"] - stated,
             "macro_f1": sum(present) / len(present) if present else None, "per_status": per_status,
             "same_status_in_another_sentence": counts["same_status_other_sentence"],
             "confusions": {key.split(":", 1)[1]: value for key, value in sorted(counts.items())
@@ -355,6 +360,7 @@ def _totals(parts: Iterable[dict[str, Any]]) -> dict[str, Any]:
         # Where the mistakes come from. Each share leaves out what an earlier step missed, so a run
         # that finds less can look better here: never choose a model by these.
         "conditional": {
+            "status_f1_without_uncertain": _rates(right, stated, counts["events_wanted"])["f1"],
             "events_of_found_relations": counts["events_of_found"],
             "status_accuracy_if_relation_found": share("status_right", "events_of_found"),
             "events_paired": counts["events_paired"],

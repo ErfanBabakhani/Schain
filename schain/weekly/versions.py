@@ -21,6 +21,7 @@ from ..config import storage_path
 from ..documents import normalize_url
 from ..kg.facts import document_provenance, fact_id, upsert_facts_parquet
 from ..kg.temporal import NOT_LISTED, text_of
+from ..tabular import UNREAD_ROWS
 from ..kg.validate import redate_facts
 from ..pipeline import _load_persisted_document
 
@@ -147,8 +148,11 @@ def register_version(
     return {**document, "published_at": published, "version_of": earlier[0]}, None
 
 
-def list_before(connection, key: str, doc_id: str, day: date) -> Optional[str]:
-    """The last version of a list that was read before this one, if this week compares them.
+def lists_before(config: dict[str, Any], connection, key: str, doc_id: str, day: date) -> list[str]:
+    """The versions of a list to compare this one with, if this week compares them, oldest first.
+
+    That is the last version without an unread row, and every one after it. A name that was
+    missing from a version with a gap is still open, so the version before it counts too.
 
     The first week in which the new list was read reports the difference, and so does every
     rerun of that week. A list that could not be read proves nothing about its names.
@@ -156,10 +160,13 @@ def list_before(connection, key: str, doc_id: str, day: date) -> Optional[str]:
     chain = state.source_versions(connection, key)
     known = state.source_version(connection, key, doc_id)
     if known is None or known["compared_on"] not in (None, day.isoformat()) or not _was_read(connection, doc_id):
-        return None
+        return []
     before = [old for old in chain[:chain.index(doc_id)] if _was_read(connection, old)]
     state.set_compared(connection, key, doc_id, day.isoformat())
-    return before[-1] if before else None
+    for place in reversed(range(len(before))):
+        if UNREAD_ROWS not in text_of((_load_persisted_document(config, before[place]) or {}).get("text")):
+            return before[place:]
+    return before
 
 
 def _was_read(connection, doc_id: str) -> bool:
@@ -203,10 +210,10 @@ def keep_first_dates(config: dict[str, Any], connection) -> int:
 
 
 def missing_from_list(
-    config: dict[str, Any], document: dict[str, Any], previous: str, complete: bool,
+    config: dict[str, Any], document: dict[str, Any], previous: Sequence[str], complete: bool,
     unread_rows: Sequence[int] = (),
 ) -> list[dict[str, Any]]:
-    """Pairs of the previous list that are gone from this one.
+    """Pairs of the previous versions (:func:`lists_before`) that are gone from this list.
 
     A missing name is not an ending. It is only reported, unless the user said that the
     list is complete; then the relation becomes uncertain. A list with a row that could not be
@@ -222,7 +229,8 @@ def missing_from_list(
     present = set(zip(here.subject_id, here.object_id))
     complete = complete and not unread_rows
     gone, rows = [], []
-    old = supply[supply.doc_id == previous].drop_duplicates(["subject_id", "object_id"])
+    old = pd.concat([supply[supply.doc_id == doc_id] for doc_id in reversed(previous)]
+                    ).drop_duplicates(["subject_id", "object_id"])
     for row in old.to_dict("records"):
         if (row["subject_id"], row["object_id"]) in present:
             continue
@@ -230,7 +238,7 @@ def missing_from_list(
                      "list": document["title"], "list_is_complete": complete,
                      **({"rows_without_a_name": list(unread_rows)[:20]} if unread_rows else {})})
         note = (f"{document['title']}: no row for {row['subject_name']} -> {row['object_name']}; "
-                "the previous version had one.")
+                "an earlier version had one.")
         rows.append({
             **row, **document_provenance(document), "doc_id": document["doc_id"],
             "fact_id": fact_id(document["doc_id"], row["subject_id"], "suppliesTo", row["object_id"],

@@ -87,7 +87,7 @@ _RESUMES = re.compile(
     r"\b(?:resum\w*|re-?start\w*|again|renew\w*|reinstat\w*|new\s+(?:\w+\s+)?"
     r"(?:agreement|contract|deal))\b", re.I)
 # Conclusions that rest on something no source has confirmed.
-_REVIEW_REASONS = {"renewal_date_passed", "agreement_in_same_report"}
+_REVIEW_REASONS = {"agreement_in_same_report"}
 # An announced end without a date is trusted this long; own rule, see temporal.undated_end_days.
 UNDATED_END_DAYS = 90
 _AGO = re.compile(r"\b(\d+|an?)\s+(hour|day|week|month|year)s?\s+ago\b", re.I)
@@ -394,7 +394,12 @@ class _Claim:
     @property
     def resumes_later(self) -> bool:
         """"Will resume supplying in 2027": unlike an extension, nothing runs until then."""
-        return self.status == "renewed" and self.in_future and self.says_again
+        return self.agreed_for_later and self.says_again
+
+    @property
+    def agreed_for_later(self) -> bool:
+        """A renewal from a later day. As with a planned start, the day alone shows no supply."""
+        return self.status == "renewed" and self.in_future
 
     @property
     def open_on(self) -> Optional[date]:
@@ -589,6 +594,8 @@ def _may_have_ended(
             return False
 
     def seen_since(claim: _Claim) -> bool:
+        if claim.agreed_for_later and day and claim.event[0] > day + timedelta(days=1):
+            return False        # there is a gap, and nobody reported that supply began after it
         if claim.open_on and day and day < claim.open_on <= as_of:
             return True
         if not claim.published or not ending.published:
@@ -628,8 +635,8 @@ def _open_period(
             if not reopened:
                 return ("uncertain", "planned_end_passed", plan.event) if overdue else (
                     "ending", "planned_end", plan.event)
-            if all(claim.in_future for claim in reopened):
-                return "active", "renewal_date_passed", None
+            if all(claim.agreed_for_later for claim in reopened):
+                return "uncertain", "renewal_date_passed", None
     missing = max((claim.published for claim in claims
                    if claim.status == NOT_LISTED and claim.published), default=None)
     if missing and not any(claim.published and claim.published >= missing for claim in opened):
@@ -637,10 +644,10 @@ def _open_period(
     running = [claim for claim in opened if not claim.resumes_later]
     if any(_may_have_ended(claim, running, as_of, undated_end_days) for claim in claims):
         return "uncertain", "ending_scope_unknown", None
-    if running and all(claim.status == "renewed" and claim.in_future for claim in running):
+    if running and all(claim.agreed_for_later for claim in running):
         # An agreement can be extended before anything was delivered under it.
         begun = any(claim.event[0] <= as_of for claim in running)
-        return ("active", "renewal_date_passed", None) if begun else ("uncertain", "renewed_from_a_later_day", None)
+        return "uncertain", "renewal_date_passed" if begun else "renewed_from_a_later_day", None
     if running:
         return "active", "supply_stated", None
     partial = [claim for claim in claims if claim.status == "planned_end" and not claim.whole]

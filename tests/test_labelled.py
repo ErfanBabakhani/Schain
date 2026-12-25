@@ -48,6 +48,17 @@ def test_a_perfect_run_scores_one():
     assert result["warning"] and result["intervals_95"]["relation_f1"] == [1, 1]
 
 
+@pytest.mark.parametrize("customer", ["Zeta", "Gamma"])
+@pytest.mark.parametrize("status", ["uncertain", None])
+def test_an_undecided_event_counts_as_found(customer, status):
+    """In a labelled relation and in an invented one."""
+    extra = fact("d2", "Beta", customer, status, "Beta may deliver more.")
+    result = evaluate_labels(LABELS, [*RIGHT, extra], repeats=0)
+    assert result["events"]["status"]["precision"] == 0.75 and result["events"]["status"]["recall"] == 1
+    assert result["events"]["found_as_uncertain"] == 1
+    assert result["conditional"]["status_f1_without_uncertain"] == 1
+
+
 def test_each_mistake_is_counted_in_its_own_place():
     found = [
         fact("d1", "Zeta", "Alpha", "active", "Alpha has supplied Zeta since 2019."),

@@ -25,7 +25,7 @@ import logging
 import re
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import pandas as pd
 import yaml
@@ -201,11 +201,22 @@ def flows(path: Path) -> tuple[pd.DataFrame, list[str]]:
     return table[["origin", "destination", "product", "weight", *groups]], groups
 
 
-def table_document(path: Path, rows: pd.DataFrame, default_date: Optional[str]) -> dict[str, Any]:
-    """The table as a document, one line per row, so that a quote can be looked up."""
+UNREAD_ROWS = "Rows without a supplier or a customer: "
+
+
+def table_document(
+    path: Path, rows: pd.DataFrame, default_date: Optional[str], unread: Iterable[int] = (),
+) -> dict[str, Any]:
+    """The table as a document, one line per row, so that a quote can be looked up.
+
+    ``unread`` rows are part of the text, because the same names without such a gap say more:
+    then the list is complete.
+    """
     from .documents import make_document
 
     text = "\n".join(rows["line"]) or f"{path.name} is complete and names no supplier."
+    if gaps := ", ".join(map(str, unread)):
+        text += f"\n{UNREAD_ROWS}{gaps}"
     return make_document(text, title=path.stem, source_path=str(path),
                          published_at=max(rows["date"].dropna(), default=None) or default_date)
 

@@ -223,6 +223,17 @@ def test_a_row_without_a_name_makes_a_list_incomplete(config, db, ontology, docs
     assert alpha(config).supply_state == "active"
 
 
+def test_a_complete_list_after_one_with_a_gap_shows_who_is_gone(config, db, ontology, docs):
+    """The readable rows of the last two lists are the same, but only the last one is complete."""
+    seen = []
+    for day, names in (("2026-12-03", ("Gamma Ltd", "Alpha Ltd")), ("2026-12-10", ("Gamma Ltd", "")),
+                       ("2026-12-17", ("Gamma Ltd",)), ("2026-12-24", ("Gamma Ltd",))):
+        supplier_list(docs, *names)
+        _, changes, _ = week(config, db, ontology, day, docs)
+        seen.append((alpha(config).supply_state, [row["supplier"] for row in changes["missing_from_lists"]]))
+    assert seen == [("active", []), ("active", ["Alpha Ltd"]), ("uncertain", ["Alpha Ltd"]), ("uncertain", [])]
+
+
 @pytest.mark.parametrize("complete, expected", [(False, "active"), (True, "uncertain")])
 def test_a_name_missing_from_a_list_is_not_an_ending(config, db, ontology, docs, complete, expected):
     path = docs / "list.csv"

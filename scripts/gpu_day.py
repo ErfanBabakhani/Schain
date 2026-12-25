@@ -52,8 +52,7 @@ sys.path.insert(0, str(ROOT))
 
 OLD = "Qwen/Qwen3-4B-Instruct-2507"
 NEW, JUDGE = "Qwen/Qwen3.6-35B-A3B", "openai/gpt-oss-20b"
-# The small one is the first Qwen3-4B, not its 2507 release.
-GGUF = {OLD: "Qwen3-4B-Q4_K_M.gguf", NEW: "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf", JUDGE: "gpt-oss-20b-F16.gguf"}
+GGUF = {OLD: "Qwen3-4B-Instruct-2507-F16.gguf", NEW: "Qwen3.6-35B-A3B-UD-Q6_K.gguf", JUDGE: "gpt-oss-20b-F16.gguf"}
 # Group of runs -> the model servers it needs, with their share of the GPU memory.
 SERVERS: dict[str, list[tuple[str, int, float]]] = {
     "old": [(OLD, 8000, 0.90)],
@@ -97,6 +96,9 @@ RUNS: dict[str, tuple[str, str, dict[str, Any]]] = {
     "synthetic weeks": ("new with judge", "weeks", AS_IT_IS),
 }
 # --final runs these too: a choice means nothing on the test part without them.
+# The final states are read on this day, after the newest text. Otherwise "will stop in January"
+# would give another result to a run in February.
+AS_OF = "2026-12-25"
 COMPARED = ("old model alone", "zero-shot baseline")
 SMOKE_TEXTS = 2
 
@@ -130,6 +132,7 @@ def write_config(folder: Path, servers: str, settings: dict[str, Any], weekly: b
         "llm": {"provider": "local", **model(models[0])},
         "judge_llm": model(models[1]) if len(models) > 1 else None,
         "storage": {key: str((data / name).resolve()) for key, name in storage.items()},
+        "temporal": {"as_of": None if weekly else AS_OF, **settings.get("temporal", {})},
         "save": {"enabled": False},
         "audit": {"enabled": True, "capture_content": True, "path": str((data / "audit").resolve())},
     }
@@ -220,6 +223,35 @@ def _hash(paths: Iterable[Path], root: Path) -> str:
     return digest.hexdigest()[:16]
 
 
+def weights(model: str) -> str:
+    """What the model file holds, because another file can have the same name.
+
+    The checksum of a compressed model is kept beside it and made again when the file changed.
+    """
+    if not (folder := os.environ.get("SCHAIN_GGUF_DIR")):
+        cache = Path(os.environ.get("HF_HOME") or Path.home() / ".cache/huggingface")
+        revision = cache / f"hub/models--{model.replace('/', '--')}/refs/main"
+        return revision.read_text(encoding="utf-8").strip() if revision.exists() else "unknown"
+    path = Path(folder) / GGUF[model]
+    if not path.exists():
+        return "missing"
+    seen, note = path.stat(), path.with_name(f"{path.name}.sha256")
+    state = f"{seen.st_size} {seen.st_mtime_ns}"
+    if note.exists():
+        checksum, _, of = note.read_text(encoding="utf-8").strip().partition(" ")
+        if of == state:
+            return checksum
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        while block := file.read(1 << 24):
+            digest.update(block)
+    try:
+        note.write_text(f"{digest.hexdigest()} {state}\n", encoding="utf-8")
+    except OSError:
+        pass                    # a folder of somebody else: it is only slower
+    return digest.hexdigest()
+
+
 def fingerprint(name: str, inputs: dict[str, Any]) -> dict[str, Any]:
     """Everything that a result depends on. The prompts are part of the code and the config."""
     servers, kind, settings = RUNS[name]
@@ -227,7 +259,8 @@ def fingerprint(name: str, inputs: dict[str, Any]) -> dict[str, Any]:
             if path.suffix in (".py", ".yaml")]
     code += [ROOT / "scripts/gpu_day.py", ROOT / "scripts/zero_shot_baseline.py"]
     result = {"code": _hash(code, ROOT), "settings": settings,
-              "models": [" ".join(serve_command(*entry)[1:]) for entry in SERVERS[servers]]}
+              "models": [" ".join([*serve_command(*entry)[1:], "weights", weights(entry[0])])
+                         for entry in SERVERS[servers]]}
     if inputs[kind] is None:
         return result
     if kind == "weeks":
@@ -344,6 +377,7 @@ def run_one(folder: Path, name: str, inputs: dict[str, Path], part: str) -> dict
             "relation_precision": report["relations"]["precision"],
             "relation_recall": report["relations"]["recall"], "relation_f1": report["relations"]["f1"],
             "status_f1": report["events"]["status"]["f1"], "status_macro_f1": report["events"]["macro_f1"],
+            "events_uncertain": report["events"]["found_as_uncertain"],
             "ended_precision": ended["precision"], "ended_recall": ended["recall"],
             "scope_recall": report["scope"]["recall"],
             "product_f1": report["product"]["f1"], "change_f1": report["change"]["f1"],

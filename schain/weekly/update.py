@@ -34,7 +34,7 @@ from ..sources.retrieve import (
 from .research import ORDERS
 from .snapshot import relation_rows, write_week
 from .versions import (
-    file_key, keep_first_dates, list_before, list_seen_again, missing_from_list, register_version, url_key,
+    file_key, keep_first_dates, list_seen_again, lists_before, missing_from_list, register_version, url_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -141,7 +141,7 @@ def _read_documents(
                          checkpoint_manager=checkpoint_manager, judge_llm=judge_llm, prepare=prepare)
     # Only now it is known which lists were read.
     for document, key, mapping in lists:
-        if previous := list_before(connection, key, document["doc_id"], day):
+        if previous := lists_before(config, connection, key, document["doc_id"], day):
             details["missing_from_lists"] += missing_from_list(
                 config, document, previous, bool(mapping.get("complete")), mapping.get("unread_rows") or ())
     return summary

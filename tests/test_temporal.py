@@ -189,8 +189,11 @@ def test_supply_that_resumes_later_is_not_running_yet():
         "uncertain", "renewed_from_a_later_day", True)
     before = said("active", "2024-06-01", doc="d0")
     assert supply_state([before, extended], date(2025, 1, 10))["supply_state"] == "active"
+    # That the day has passed is no news of a delivery, as with a planned start.
     begun = supply_state([extended], date(2026, 3, 1))
-    assert (begun["supply_state"], begun["needs_review"]) == ("active", True)
+    assert (begun["supply_state"], begun["state_reason"], begun["needs_review"]) == (
+        "uncertain", "renewal_date_passed", True)
+    assert state_of(extended, said("active", "2026-02-10", doc="d2"), as_of=date(2026, 3, 1)) == "active"
 
 
 def test_a_due_end_of_unknown_scope_leaves_nothing_certain():
@@ -207,6 +210,18 @@ def test_a_due_end_of_unknown_scope_leaves_nothing_certain():
     undated = said("planned_end", "2025-01-01", doc="d2", scope="unknown")
     assert [state_of(before, undated, as_of=day) for day in (date(2025, 3, 1), date(2025, 6, 1))] == [
         "active", "uncertain"]
+
+
+def test_a_renewal_after_a_gap_does_not_fill_the_gap():
+    rows = [said("active", "2025-12-01", doc="1"),
+            said("planned_end", "2026-01-01", "February 2026", doc="2", scope="unknown"),
+            said("renewed", "2026-01-15", "April 2026", doc="3")]
+    assert [state_of(*rows, as_of=date(2026, *day)) for day in ((1, 20), (3, 1), (5, 1))] == [
+        "active", "uncertain", "uncertain"]
+    assert state_of(*rows, said("active", "2026-04-20", doc="4"), as_of=date(2026, 5, 1)) == "active"
+    # Without a gap the renewal withdraws the plan.
+    at_once = said("renewed", "2026-01-15", "March 2026", doc="3")
+    assert state_of(*rows[:2], at_once, as_of=date(2026, 3, 10)) == "active"
 
 
 def test_a_planned_end_of_one_product_leaves_the_relation_active():
@@ -441,7 +456,8 @@ def test_a_renewal_for_next_year_leaves_a_gap_after_the_announced_end():
     ]
     states = [state_of(*rows, as_of=date(*day)) for day in (
         (2024, 2, 15), (2024, 6, 1), (2025, 6, 1))]
-    assert states == ["ending", "uncertain", "active"]
+    assert states == ["ending", "uncertain", "uncertain"]
+    assert state_of(*rows, said("active", "2025-02-01", doc="4"), as_of=date(2025, 6, 1)) == "active"
     assert supply_state(rows, date(2025, 6, 1))["needs_review"]
     # Announced only after the end had passed: still nothing for the time in between.
     late = [*rows[:2], said("renewed", "2024-04-10", "January 2025", doc="3")]
