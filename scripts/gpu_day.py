@@ -12,6 +12,14 @@ the labels stay the same. After a change the old result is moved to "old" and th
 again. A run in which a model or a server did not answer gives no result. Models are loaded once
 per group of runs.
 
+Each run keeps the exact questions and answers of all models (data/graph.audit.json, for the
+baseline data/extractions/zero_shot/*.txt) and records its time, its model calls and the largest
+GPU memory of its own servers.
+
+The models are served by vLLM. A GPU without room for the full weights can use compressed ones
+with llama.cpp: SCHAIN_GGUF_DIR names the folder of the files in GGUF, SCHAIN_LLAMA_SERVER the
+program. The results then carry the names of these files.
+
 Every run differs from "new model, new judge" or from "old model alone" in one thing. Prompts
 and models are chosen on the "tune" part of the labels, by the F1 of the relations, the F1 of the
 statuses and the accuracy of the final states, all over every label. An addition to the prompts is
@@ -29,8 +37,10 @@ import sqlite3
 import statistics
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
+from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
@@ -42,6 +52,8 @@ sys.path.insert(0, str(ROOT))
 
 OLD = "Qwen/Qwen3-4B-Instruct-2507"
 NEW, JUDGE = "Qwen/Qwen3.6-35B-A3B", "openai/gpt-oss-20b"
+# The small one is the first Qwen3-4B, not its 2507 release.
+GGUF = {OLD: "Qwen3-4B-Q4_K_M.gguf", NEW: "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf", JUDGE: "gpt-oss-20b-F16.gguf"}
 # Group of runs -> the model servers it needs, with their share of the GPU memory.
 SERVERS: dict[str, list[tuple[str, int, float]]] = {
     "old": [(OLD, 8000, 0.90)],
@@ -107,7 +119,7 @@ def write_config(folder: Path, servers: str, settings: dict[str, Any], weekly: b
         "graph_export": "graph.json"}
 
     def model(entry: tuple[str, int, float]) -> dict[str, Any]:
-        block = {"model": entry[0], "base_url": f"http://localhost:{entry[1]}/v1",
+        block = {"model": served_name(entry[0]), "base_url": f"http://localhost:{local_port(entry[1])}/v1",
                  "request_timeout_seconds": 600}
         if entry[0] == JUDGE:
             block["chat_template_kwargs"] = {"reasoning_effort": "low"}
@@ -119,6 +131,7 @@ def write_config(folder: Path, servers: str, settings: dict[str, Any], weekly: b
         "judge_llm": model(models[1]) if len(models) > 1 else None,
         "storage": {key: str((data / name).resolve()) for key, name in storage.items()},
         "save": {"enabled": False},
+        "audit": {"enabled": True, "capture_content": True, "path": str((data / "audit").resolve())},
     }
     if weekly:
         config["weekly"] = {"output": str((folder / "weeks").resolve())}
@@ -280,6 +293,18 @@ def unread_texts(folder: Path, expected: Optional[int]) -> int:
     return len(failed)
 
 
+def model_calls(folder: Path) -> dict[str, dict[str, int]]:
+    """How often each stage asked a model, and how often it got no answer."""
+    made, failed = Counter(), Counter()
+    for path in (folder / "data/extractions/metrics").glob("*.json"):
+        attempt = json.loads(path.read_text(encoding="utf-8"))["last_attempt"]
+        made.update(attempt.get("llm_calls_by_stage") or {})
+        failed.update(attempt.get("llm_calls_failed_by_stage") or {})
+    if answers := len(list((folder / "data/extractions/zero_shot").glob("*.txt"))):
+        made["zero_shot"] = answers
+    return {"made": dict(made), "failed": dict(failed)}
+
+
 def run_one(folder: Path, name: str, inputs: dict[str, Path], part: str) -> dict[str, Any]:
     servers, kind, settings = RUNS[name]
     config, log = write_config(folder, servers, settings, kind == "weeks"), folder / "log.txt"
@@ -329,7 +354,49 @@ def run_one(folder: Path, name: str, inputs: dict[str, Path], part: str) -> dict
             # Without a second reading nothing can end, and the baseline knows no time at all.
             scores.update({key: None for key in scores
                            if not key.startswith(("relation", "texts", "characters"))})
-    return {"name": name, "split": part, "seconds": round(time.monotonic() - started), "scores": scores}
+    return {"name": name, "split": part, "seconds": round(time.monotonic() - started),
+            "model_calls": model_calls(folder), "scores": scores}
+
+
+class GpuMemory(threading.Thread):
+    """The largest GPU memory that our own processes held during a run, in MiB. None without a GPU."""
+
+    def __init__(self) -> None:
+        super().__init__(daemon=True)
+        self.peak: Optional[int] = None
+        self.finished = threading.Event()
+
+    def __enter__(self) -> "GpuMemory":
+        self.start()
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.finished.set()
+        self.join()
+
+    def run(self) -> None:
+        while (used := own_gpu_memory()) is not None:
+            self.peak = max(self.peak or 0, used)
+            if self.finished.wait(2):
+                break
+
+
+def own_gpu_memory() -> Optional[int]:
+    """Other people may use the same card, so only the processes of this command count."""
+    try:
+        listed = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_memory",
+                                 "--format=csv,noheader,nounits"], capture_output=True, text=True,
+                                timeout=20, check=True).stdout
+        total = 0
+        for line in listed.splitlines():
+            pid, used = line.split(",")
+            try:
+                total += int(used) if os.getpgid(int(pid)) == os.getpgid(0) else 0
+            except ProcessLookupError:
+                pass
+        return total
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        return None
 
 
 class Servers:
@@ -350,6 +417,7 @@ class Servers:
         return self
 
     def _start(self, model: str, port: int, share: float) -> None:
+        port = local_port(port)
         if healthy(port):
             raise RuntimeError(f"port {port} already has a server; stop it first")
         log = self.logs / f"{model.split('/')[-1]}.log"
@@ -381,7 +449,24 @@ def healthy(port: int) -> bool:
         return False
 
 
+def local_port(port: int) -> int:
+    """SCHAIN_PORT_OFFSET keeps away from the servers of other people on a shared machine."""
+    return port + int(os.environ.get("SCHAIN_PORT_OFFSET", 0))
+
+
+def served_name(model: str) -> str:
+    return Path(GGUF[model]).stem if os.environ.get("SCHAIN_GGUF_DIR") else model
+
+
 def serve_command(model: str, port: int, share: float) -> list[str]:
+    if folder := os.environ.get("SCHAIN_GGUF_DIR"):
+        # Four requests at a time, 16384 tokens each. Without "--fit off" llama.cpp would quietly
+        # shorten the context when the memory is short.
+        return [os.environ.get("SCHAIN_LLAMA_SERVER") or "llama-server",
+                "--model", str(Path(folder) / GGUF[model]), "--alias", served_name(model),
+                "--host", "127.0.0.1", "--port", str(port), "--gpu-layers", "all", "--fit", "off",
+                "--parallel", "4", "--ctx-size", "65536", "--jinja", "--cache-ram", "0",
+                *os.environ.get("SCHAIN_LLAMA_EXTRA_ARGS", "").split()]
     binary = Path(sys.executable).with_name("vllm")
     return [str(binary) if binary.exists() else shutil.which("vllm") or "vllm", "serve", model,
             "--port", str(port), "--gpu-memory-utilization", str(share),
@@ -400,7 +485,10 @@ def table(results: list[dict[str, Any]]) -> str:
         rows: dict[str, list[dict[str, Any]]] = {}
         for result in results:
             if RUNS[result["name"]][1] == kind:
-                rows.setdefault(f"{result['name']} ({result['split']})", []).append(result["scores"])
+                rows.setdefault(f"{result['name']} ({result['split']})", []).append({
+                    **result["scores"], "minutes": None if result["continued"] else result["seconds"] / 60,
+                    "model_calls": sum(result["model_calls"]["made"].values()),
+                    "gpu_memory_gib": result["gpu_memory_mib"] and result["gpu_memory_mib"] / 1024})
         if not rows:
             continue
         fields = list(next(iter(rows.values()))[0])
@@ -503,7 +591,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                     waiting -= 1
                     try:
                         prepare(folder, args.output, now := fingerprint(name, inputs))
-                        result = {**run_one(folder, name, inputs, part), "fingerprint": now}
+                        continued = (folder / "data").exists()       # then the time is not that of all texts
+                        with GpuMemory() as memory:
+                            result = run_one(folder, name, inputs, part)
+                        result.update(continued=continued, gpu_memory_mib=memory.peak, fingerprint=now)
                     except Exception as error:  # noqa: BLE001 - the other runs must still happen
                         print(f"FAILED {name}: {error}", file=sys.stderr)
                         if folder.exists():

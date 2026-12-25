@@ -1,5 +1,6 @@
 """The scores against hand labels, on cases small enough to count by hand."""
 import copy
+import hashlib
 import json
 from pathlib import Path
 
@@ -243,6 +244,13 @@ def test_a_month_a_local_name_and_a_doubt():
     relations = evaluate_labels(labels, found, repeats=0)["relations"]
     assert (relations["found"], relations["wanted"]) == (0, 1)
     assert (relations["doubtful_left_out"], relations["doubtful_found"]) == (1, 1)
+
+
+def test_the_split_is_fixed():
+    """Fixed on 2026-12-25, before any model was compared. Moving a text now would spoil the test part."""
+    rows = json.loads((Path(__file__).parents[1] / "examples/labels/labels.json").read_text(encoding="utf-8"))["documents"]
+    split = "\n".join(sorted(f"{row['label']} {row['split']}" for row in rows))
+    assert hashlib.sha256(split.encode()).hexdigest()[:16] == "9efec3091b0a7f5f"
 
 
 def test_the_provisional_labels_are_well_formed():

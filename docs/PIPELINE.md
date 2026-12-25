@@ -372,6 +372,10 @@ the code, a model, a setting, a text or a label has changed, the old result is m
 the run is done again. A run in which a model did not answer for some text gives no result. One
 repeat is the default; `--only NAME --repeats 3` adds repeats where two runs are close.
 
+Each run keeps every question and answer of the models and records its time, its model calls and
+the largest GPU memory of its own servers. The models run on vLLM; with `SCHAIN_GGUF_DIR` set they
+run on llama.cpp with compressed weights, and the results carry the names of those files.
+
 The main scores are counted over all labels: F1 of the relations, F1 of the statuses, F1 of the
 products, and the accuracy of the final states. Scores that look only at the relations a run
 found are kept under `conditional`, because a run that finds less can look better there.

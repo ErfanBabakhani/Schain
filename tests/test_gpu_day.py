@@ -155,7 +155,8 @@ def test_models_that_do_not_start_leave_the_others(gpu_day, inputs, tmp_path, mo
 
     monkeypatch.setattr(gpu_day, "Servers", servers)
     monkeypatch.setattr(gpu_day, "run_one", lambda folder, name, *a: {
-        "name": name, "split": "tune", "seconds": 1, "scores": {"relation_f1": 1}})
+        "name": name, "split": "tune", "seconds": 1, "model_calls": {"made": {}, "failed": {}},
+        "scores": {"relation_f1": 1}})
     names = ("old model alone", "new model alone")
     monkeypatch.setattr(gpu_day, "RUNS", {name: gpu_day.RUNS[name] for name in names})
     assert gpu_day.main(["--texts", str(inputs[0]), "--output", str(tmp_path / "out"), "--go"]) == 1
@@ -214,6 +215,11 @@ def test_stop_and_continue(gpu_day, inputs, tmp_path, monkeypatch, capsys):
     labelled = out / "tune/old-model-alone/1"
     scores = json.loads((labelled / "result.json").read_text(encoding="utf-8"))["scores"]
     assert scores["relation_f1"] == scores["state_accuracy"] == 1
+    # What it cost is counted, and every question and answer can be read afterwards.
+    made = json.loads((labelled / "result.json").read_text(encoding="utf-8"))["model_calls"]
+    trace = json.loads((labelled / "data/graph.audit.json").read_text(encoding="utf-8"))
+    assert made["failed"] == {} and sum(made["made"].values()) == len(trace["llm_calls"]) > 1
+    assert "Alder Forge supplies" in json.dumps([call for call in trace["llm_calls"]])
     # Only the texts of this part are read, the others would cost time and give no score.
     assert [path.name for path in (labelled / "texts").iterdir()] == ["w01.txt"]
     assert result["scores"]["accuracy"] == 1
@@ -282,6 +288,26 @@ def test_a_run_with_lost_texts_gives_no_result(gpu_day, inputs, tmp_path, monkey
     assert (scores["texts_not_read"], scores["relation_recall"]) == (1, .5)
 
 
+def test_compressed_models_keep_their_own_names(gpu_day, tmp_path, monkeypatch):
+    monkeypatch.setenv("SCHAIN_GGUF_DIR", str(tmp_path))
+    monkeypatch.setenv("SCHAIN_PORT_OFFSET", "500")
+    entry = gpu_day.SERVERS["new with judge"][0]
+    command = gpu_day.serve_command(*entry)
+    assert command[0] == "llama-server" and command[command.index("--alias") + 1] == "Qwen3.6-35B-A3B-UD-Q4_K_M"
+    text = gpu_day.write_config(tmp_path / "run", "new with judge", {}, False).read_text(encoding="utf-8")
+    assert "model: Qwen3.6-35B-A3B-UD-Q4_K_M" in text and "localhost:8500" in text and "localhost:8501" in text
+    assert "reasoning_effort: low" in text
+
+
+def test_only_our_own_gpu_memory_counts(gpu_day, monkeypatch):
+    listed = SimpleNamespace(stdout="11, 700\n12, 40\n13, 5\n")
+    groups = {0: 1, 11: 2, 12: 1}
+    monkeypatch.setattr(gpu_day.subprocess, "run", lambda *a, **k: listed)
+    monkeypatch.setattr(gpu_day.os, "getpgid", lambda pid: groups[pid] if pid in groups
+                        else (_ for _ in ()).throw(ProcessLookupError()))
+    assert gpu_day.own_gpu_memory() == 40
+
+
 def test_every_run_has_its_own_storage_and_models(gpu_day, tmp_path):
     from schain.config import load_config
 
@@ -335,6 +361,8 @@ def test_the_baseline_has_no_evidence_and_no_time(tmp_path):
     assert set(edges["supply_state"]) == {"active"} and "company:corvin forge" in set(edges["subject_id"])
     baseline.run(llm, texts, tmp_path / "cache")
     assert llm.asked == 4
+    answers = [path.read_text(encoding="utf-8") for path in (tmp_path / "cache").glob("*.txt")]
+    assert len(answers) == 4 and all("=== answer ===" in answer for answer in answers)
     report = evaluate_labels(GOLD, facts, edges)
     assert report["relations"]["recall"] == 1 and report["states"]["accuracy"] == 1
     silent = SimpleNamespace(model_name="silent", invoke=lambda prompt: SimpleNamespace(content='{"a": 1}'))

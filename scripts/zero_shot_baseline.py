@@ -72,10 +72,12 @@ def _ask(llm: Any, prompt: str, field: str, cache: Path) -> dict[str, Any]:
     path = cache / f"{hashlib.sha256(f'{model}|{prompt}'.encode()).hexdigest()[:20]}.json"
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))
-    answer = _parse_object(llm.invoke(prompt).content)
+    raw = llm.invoke(prompt).content
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.with_suffix(".txt").write_text(f"{prompt}\n\n=== answer ===\n{raw}", encoding="utf-8")
+    answer = _parse_object(raw)
     if not isinstance(answer.get(field), list):
         raise ValueError(f"no list {field!r} in the answer")
-    path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_json(path, answer)
     return answer
 

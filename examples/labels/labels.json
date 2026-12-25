@@ -1,5 +1,6 @@
 {
  "status": "provisional",
+ "split_fixed": "2026-12-25",
  "note": "Labelled from the texts alone, before any output on them was seen; the products were added later from the same sentences, before any output with products. Not yet checked by a person.",
  "entities": {
   "rivian": {
