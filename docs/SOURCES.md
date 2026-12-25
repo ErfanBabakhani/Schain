@@ -18,7 +18,9 @@ Each entry names the source, its licence, what SChain uses, and what is differen
 **Check of the 2015 paper.** Its block-diagonal and centralized networks were rebuilt from
 Fig. 3. Arcs, walks, density, mean betweenness and centralization match Table 3 for both.
 The resilience of the block-diagonal network matches too (0.11). The centralized network
-gives 0.37 here and 0.16 in the paper; the cause is unknown, so no test expects either value.
+gives 0.37 here and 0.16 in the paper. If every failure is independent, no probability gives less
+than 0.23 for this network, so the paper must count disruptions in another way for it. No test
+expects either value, and Table 3 is not claimed as reproduced.
 
 Own rules:
 
@@ -58,6 +60,9 @@ stated share (10 to 100%), because no table gives a spare capacity.
 |---|---|---|
 | Name grouping score | Bagga and Baldwin 1998, B-cubed | over the names a run used for labelled companies |
 | Documents | 60 public articles and company releases, 2013 to 2026, from Electrek, CnEVPost, The Korea Herald, GlobeNewswire, MacRumors, 9to5Mac | only address, text hash and the sentences that prove a label are stored |
+
+| Baseline without checks (`scripts/zero_shot_baseline.py`) | AlMahri, Xu, Brintrup, [arXiv:2408.07705](https://arxiv.org/abs/2408.07705), CC BY-NC-ND | the method (zero-shot extraction, then a second prompt that merges names, no time); the prompts are written anew, and the model is ours instead of GPT-4 |
+| Texts with invented names (`scripts/rename_texts.py`) | the question of CovEReD: Modarressi, Köksal, Schütze (2024), [arXiv:2407.06699](https://arxiv.org/abs/2407.06699) | they swap entities to make counterfactual documents; here every labelled company gets one made-up name everywhere. Names, rules and code are ours |
 
 Own rules: entities, relations, events and evidence are matched separately; relations marked as
 doubtful while labelling are left out in both directions; intervals are drawn over event groups,

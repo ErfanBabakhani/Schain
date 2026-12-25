@@ -27,6 +27,7 @@ from typing import Any, Optional
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+LABELS = ROOT / "examples/labels/labels.json"
 sys.path.insert(0, str(ROOT))
 
 OLD = "Qwen/Qwen3-4B-Instruct-2507"
@@ -38,10 +39,10 @@ SERVERS: dict[str, list[tuple[str, int, float]]] = {
     "new with judge": [(NEW, 8000, 0.60), (JUDGE, 8001, 0.32)],
 }
 OLD_PROMPTS: dict[str, Any] = {}
-NEW_PROMPTS: dict[str, Any] = {
-    "temporal": {"read_products_and_changes": True},
-    "validation": {"evidence": {"resolve_unnamed_actor": True}},
-}
+# The two additions to the prompts, alone and together, so that each has its own effect.
+PRODUCTS: dict[str, Any] = {"temporal": {"read_products_and_changes": True}}
+ACTOR: dict[str, Any] = {"validation": {"evidence": {"resolve_unnamed_actor": True}}}
+NEW_PROMPTS: dict[str, Any] = {**PRODUCTS, **ACTOR}
 
 
 def _select(method: str) -> dict[str, Any]:
@@ -53,8 +54,12 @@ RUNS: dict[str, tuple[str, str, dict[str, Any]]] = {
     "old model, old prompts": ("old", "labels", OLD_PROMPTS),
     "old model, new prompts": ("old", "labels", NEW_PROMPTS),
     "new models, old prompts": ("new with judge", "labels", OLD_PROMPTS),
+    "new models, products and pauses": ("new with judge", "labels", PRODUCTS),
+    "new models, unnamed actor": ("new with judge", "labels", ACTOR),
     "new models, new prompts": ("new with judge", "labels", NEW_PROMPTS),
+    "invented names": ("new with judge", "renamed", NEW_PROMPTS),
     "new model without a judge": ("new alone", "labels", NEW_PROMPTS),
+    "zero-shot baseline": ("new alone", "labels", OLD_PROMPTS),
     "long texts, all": ("new with judge", "long", _select("all")),
     "long texts, bm25": ("new with judge", "long", _select("bm25")),
     "long texts, random": ("new with judge", "long", _select("random")),
@@ -111,6 +116,28 @@ def schain(*arguments: str, log: Path) -> None:
         raise RuntimeError(f"schain {arguments[0]} ended with code {code}; see {log}")
 
 
+def baseline(config: Path, texts: Path, log: Path) -> None:
+    with log.open("a", encoding="utf-8") as handle:
+        code = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/zero_shot_baseline.py"), "--config", str(config),
+             "--input", str(texts)], cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT)},
+            stdout=handle, stderr=subprocess.STDOUT, check=False).returncode
+    if code:
+        raise RuntimeError(f"the baseline ended with code {code}; see {log}")
+
+
+def texts_of_split(source: Path, gold: Path, split: str, folder: Path) -> Path:
+    """The texts of one part of the labels, so that no GPU time goes to texts without a score."""
+    wanted = [f"{row['label']}.txt" for row in json.loads(gold.read_text(encoding="utf-8"))["documents"]
+              if row.get("split", "test") == split]
+    if missing := [name for name in wanted if not (source / name).exists()]:
+        raise FileNotFoundError(f"{len(missing)} labelled text(s) are not in {source}, e.g. {missing[0]}")
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in wanted:
+        shutil.copyfile(source / name, folder / name)
+    return folder.resolve()
+
+
 def run_one(folder: Path, name: str, inputs: dict[str, Path], split: str) -> dict[str, Any]:
     servers, kind, settings = RUNS[name]
     config, log = write_config(folder, servers, settings, kind == "weeks"), folder / "log.txt"
@@ -126,10 +153,15 @@ def run_one(folder: Path, name: str, inputs: dict[str, Path], split: str) -> dic
         found = scores.pop("when_found")
         scores["macro_f1_when_found"] = found["macro_f1"]
     else:
-        schain("ingest", "--config", str(config), "--no-save", "--input",
-               str((inputs[kind] / "texts" if kind == "long" else inputs[kind]).resolve()), log=log)
         from schain.validation.labelled import evaluate_labels_file
-        gold = inputs["long"] / "labels.json" if kind == "long" else ROOT / "examples/labels/labels.json"
+        own_labels = kind in ("long", "renamed")
+        gold = inputs[kind] / "labels.json" if own_labels else LABELS
+        texts = texts_of_split(inputs[kind] / "texts" if own_labels else inputs[kind], gold, split,
+                               folder / "texts")
+        if name == "zero-shot baseline":
+            baseline(config, texts, log)
+        else:
+            schain("ingest", "--config", str(config), "--no-save", "--input", str(texts), log=log)
         report = evaluate_labels_file(gold, folder / "data/facts.parquet",
                                       folder / "data/edge_support.parquet", split=split)
         (folder / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
@@ -140,6 +172,7 @@ def run_one(folder: Path, name: str, inputs: dict[str, Path], split: str) -> dic
             "ended_recall": report["events"]["per_status"]["ended"]["recall"],
             "ended_precision": report["events"]["per_status"]["ended"]["precision"],
             "scope_accuracy": report["details"]["scope"]["accuracy"],
+            "state_accuracy": report["states"]["accuracy"],
             "final_ending_recall": report["states"]["ending_recall"],
             "characters_read": sum(
                 json.loads(path.read_text(encoding="utf-8"))["extraction_metrics"].get("extraction_characters", 0)
@@ -210,7 +243,8 @@ def table(results: list[dict[str, Any]]) -> str:
     lines = ["# GPU experiments", "",
              "Mean of the repeats, with the lowest and the highest one. The labels are provisional "
              "until a person has checked them.", ""]
-    for kind, title in (("labels", "Labelled texts"), ("long", "Long texts"),
+    for kind, title in (("labels", "Labelled texts"),
+                        ("renamed", "The same texts with invented company names"), ("long", "Long texts"),
                         ("weeks", "Synthetic weeks")):
         rows: dict[str, list[dict[str, Any]]] = {}
         for result in results:
@@ -237,6 +271,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--texts", type=Path, required=True, help="the labelled texts, w01.txt and so on")
     parser.add_argument("--long", type=Path, default=None,
                         help="long texts, made by scripts/retrieval_check.py --write")
+    parser.add_argument("--renamed", type=Path, default=None,
+                        help="texts with invented names, made by scripts/rename_texts.py")
     parser.add_argument("--weeks", type=Path, default=None,
                         help="synthetic weeks, made by scripts/weekly_experiments.py --texts")
     parser.add_argument("--output", type=Path, default=Path("outputs/gpu_day"))
@@ -248,7 +284,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     mode.add_argument("--dry-run", action="store_true", help="only print the plan (the default)")
     args = parser.parse_args(argv)
 
-    inputs = {"labels": args.texts, "long": args.long, "weeks": args.weeks}
+    inputs = {"labels": args.texts, "renamed": args.renamed, "long": args.long, "weeks": args.weeks}
     split = "test" if args.final else "tune"
     plan: dict[str, list[tuple[str, Path]]] = {}
     for name, (servers, kind, _) in RUNS.items():

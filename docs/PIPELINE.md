@@ -344,6 +344,15 @@ For `produces` no model is asked about time. Fixed rules read the evidence sente
 (`schain/kg/production.py`): "will build ... from 2028" is `planned`, "stopped making ..." is
 `ended`, anything else is `active`. `temporal.production_states: false` turns this off.
 
+## Experiments that need a GPU
+
+`python scripts/gpu_day.py --texts TEXTS` prints the plan and starts nothing without `--go`. It
+compares the old and the new models, each addition to the prompts alone and together, a run
+without a second model, a zero-shot baseline without any check, the same texts with invented
+company names, the choice of chunks on long texts, and the made-up weeks. Each run has its own
+storage, is repeated three times and is not repeated again after a stop. Everything is chosen on
+the "tune" part of the labels; `--final NAME` then runs one of them on the "test" part.
+
 ## Resilience analysis
 
 `python -m schain analyze --input <graph JSON> --output <folder>` reads an exported graph and

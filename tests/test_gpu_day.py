@@ -5,21 +5,48 @@ import contextlib
 import importlib.util
 import json
 import re
+from types import SimpleNamespace
 
 import pytest
 
 from schain.__main__ import main
+from schain.documents import make_document
+from schain.validation.labelled import evaluate_labels, load_labels
 from schain.weekly.replay import score_weeks
 from schain.weekly.synthetic import World, write_texts
 
 from .conftest import REPO_ROOT, StubLLM
 
 
-@pytest.fixture
-def gpu_day():
-    spec = importlib.util.spec_from_file_location("gpu_day", REPO_ROOT / "scripts/gpu_day.py")
+def script(name):
+    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / f"scripts/{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+def label(name, split, supplier, customer, sentence):
+    return {"doc_id": make_document(f"Published: 2026-01-05\n\n{sentence}\n")["doc_id"], "label": name,
+            "title": f"{supplier} news", "published_at": "2026-01-05", "category": "active", "split": split,
+            "relations": [{"supplier": supplier, "customer": customer, "state": "active", "events": [
+                {"status": "active", "evidence": [sentence]}]}]}
+
+
+SENTENCES = {"w01": "Alder Forge supplies Brant Forge with discs.",
+             "w02": "Corvin Forge supplies Brant Forge with seats."}
+GOLD = {"status": "provisional", "entities": {
+    "alder": {"name": "Alder Forge", "aliases": ["Alder"]}, "brant": {"name": "Brant Forge", "aliases": ["BRNT"]},
+    "corvin": {"name": "Corvin Forge", "aliases": []}},
+    "documents": [label("w01", "tune", "alder", "brant", SENTENCES["w01"]),
+                  label("w02", "test", "corvin", "brant", SENTENCES["w02"])]}
+
+
+@pytest.fixture
+def gpu_day(tmp_path, monkeypatch):
+    module = script("gpu_day")
+    path = tmp_path / "gold.json"
+    path.write_text(json.dumps(GOLD), encoding="utf-8")
+    monkeypatch.setattr(module, "LABELS", path)
     return module
 
 
@@ -46,8 +73,8 @@ def inputs(tmp_path):
     write_texts(World(relations=3, weeks=3, running_at_start=1, mention_rate=1, end_rate=0, copies=0), 1, weeks)
     texts = tmp_path / "texts"
     texts.mkdir()
-    (texts / "w01.txt").write_text("Published: 2026-01-05\n\nAlder Forge supplies Brant Forge with discs.\n",
-                                   encoding="utf-8")
+    for name, sentence in SENTENCES.items():
+        (texts / f"{name}.txt").write_text(f"Published: 2026-01-05\n\n{sentence}\n", encoding="utf-8")
     return texts, weeks
 
 
@@ -85,6 +112,11 @@ def test_stop_and_continue(gpu_day, inputs, tmp_path, monkeypatch, capsys):
     assert calls.count("ingest") == 1 and calls.count("update") == len(list((weeks / "weeks").iterdir()))
     result = json.loads((out / "tune/synthetic-weeks/1/result.json").read_text(encoding="utf-8"))
     assert result["scores"]["relations_never_found"] == 0
+    labelled = out / "tune/old-model-old-prompts/1"
+    scores = json.loads((labelled / "result.json").read_text(encoding="utf-8"))["scores"]
+    assert scores["relation_f1"] == scores["state_accuracy"] == 1
+    # Only the texts of this part are read, the others would cost time and give no score.
+    assert [path.name for path in (labelled / "texts").iterdir()] == ["w01.txt"]
     assert result["scores"]["accuracy"] == 1
     page = (out / "tables.md").read_text(encoding="utf-8")
     assert "old model, old prompts (tune)" in page and "Synthetic weeks" in page
@@ -105,9 +137,68 @@ def test_every_run_has_its_own_storage_and_models(gpu_day, tmp_path):
         seen.add(config["storage"]["state_db"])
         assert config["llm"]["model"] == gpu_day.SERVERS[servers][0][0]
         assert bool(config["judge_llm"]) == (servers == "new with judge")
-        assert config["temporal"]["read_products_and_changes"] is ("old prompts" not in name)
+        additions = (config["temporal"]["read_products_and_changes"],
+                     config["validation"]["evidence"]["resolve_unnamed_actor"])
+        assert additions == {
+            "old model, old prompts": (False, False), "new models, old prompts": (False, False),
+            "zero-shot baseline": (False, False), "new models, unnamed actor": (False, True),
+            "new models, products and pauses": (True, False)}.get(name, (True, True))
         assert config["validation"]["evidence"]["require_source_quote"] is True     # merged, not replaced
     assert len(seen) == len(gpu_day.RUNS)
+
+
+def test_the_baseline_has_no_evidence_and_no_time(tmp_path):
+    baseline = script("zero_shot_baseline")
+    texts = []
+    for name, sentence in {**SENTENCES, "w03": "Alder ended its supplies to BRNT."}.items():
+        texts.append(tmp_path / f"{name}.txt")
+        texts[-1].write_text(f"Published: 2026-01-05\n\n{sentence}\n", encoding="utf-8")
+
+    class Reader:
+        model_name, asked = "test", 0
+
+        def invoke(self, prompt):
+            self.asked += 1
+            if "Give every name below a number" in prompt:
+                numbers = {"Alder Forge": 1, "Alder": 1, "Brant Forge": 2, "BRNT": 2, "Nobody": 3}
+                answer = {"names": [{"name": name, "number": number} for name, number in numbers.items()]}
+            else:
+                text = prompt.rsplit("Text:", 1)[-1]
+                pair = ("Alder", "BRNT") if "ended" in text else (
+                    "Alder Forge" if "discs" in text else "Corvin Forge", "Brant Forge")
+                answer = {"relationships": [{"source": pair[0], "type": "suppliesTo", "target": pair[1]},
+                                            {"source": pair[0], "type": "produces", "target": "discs"}, "x"]}
+            return SimpleNamespace(content=json.dumps(answer))
+
+    llm = Reader()
+    facts, edges, failed = baseline.run(llm, texts, tmp_path / "cache")
+    # Two forms of one company are merged, and a name the model left out stays on its own.
+    assert (len(facts), len(edges), failed, llm.asked) == (3, 2, 0, 4)
+    assert set(edges["supply_state"]) == {"active"} and "company:corvin forge" in set(edges["subject_id"])
+    baseline.run(llm, texts, tmp_path / "cache")
+    assert llm.asked == 4
+    report = evaluate_labels(GOLD, facts, edges)
+    assert report["relations"]["recall"] == 1 and report["states"]["accuracy"] == 1
+    silent = SimpleNamespace(model_name="silent", invoke=lambda prompt: SimpleNamespace(content='{"a": 1}'))
+    assert baseline.run(silent, texts, tmp_path / "other")[2] == 3
+
+
+def test_invented_names_leave_the_labels_valid(inputs, tmp_path, capsys):
+    names = script("rename_texts")
+    path = tmp_path / "labels.json"
+    path.write_text(json.dumps(GOLD), encoding="utf-8")
+    out = tmp_path / "renamed"
+    assert names.main(["--texts", str(inputs[0]), "--labels", str(path), "--output", str(out)]) == 0
+    assert "0 place(s) where an old name is left" in capsys.readouterr().out
+    labels = load_labels(out / "labels.json")
+    text = (out / "texts/w01.txt").read_text(encoding="utf-8")
+    assert "Alder" not in text and "Brant" not in text and "supplies" in text and "2026-01-05" in text
+    assert labels["documents"][0]["relations"][0]["events"][0]["evidence"][0] in text
+    assert labels["documents"][0]["doc_id"] == make_document(text)["doc_id"]
+    # The short form is still the beginning of the long one, and an abbreviation stays short.
+    alder, brant = labels["entities"]["alder"], labels["entities"]["brant"]
+    assert alder["name"] == f"{alder['aliases'][0]} Forge"
+    assert brant["aliases"][0].isupper() and len(brant["aliases"][0]) == 3
 
 
 def test_a_renamed_supplier_is_one_relation(tmp_path):
