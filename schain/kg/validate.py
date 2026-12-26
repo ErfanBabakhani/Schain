@@ -130,8 +130,10 @@ SUPPLY OVER TIME (suppliesTo only):
     planned_end    supply will stop at a future time
     ended          supply stopped, was cancelled, or was replaced
     past_only      described only as past, no ending event stated
-  "scope": "relation" if the statement covers the whole supply relation, "part" if it
-    covers only one product, contract or site, "unknown" if the text does not say.
+  "scope": "relation" if supply between the two companies ends, even if the evidence names
+    the product or the contract; "part" only if the evidence or context shows that other
+    supply between them goes on, or if only one of several products, contracts or sites
+    ends; "unknown" if the text does not say.
   "event_date": the date given for that status, as written; "" if none.
 - A new supplier, a dispute, a threat or a bankruptcy alone is not "ended".
 - Take "status" and "event_date" from "evidence" alone, even if "context" reports a
@@ -178,8 +180,10 @@ Return JSON only:
 SUPPLY_DETAILS_PROMPT = reworded(
     EVIDENCE_BATCH_PROMPT,
     RENEWED_OR_KEPT,
-    ("""  "scope": "relation" if the statement covers the whole supply relation, "part" if it
-    covers only one product, contract or site, "unknown" if the text does not say.
+    ("""  "scope": "relation" if supply between the two companies ends, even if the evidence names
+    the product or the contract; "part" only if the evidence or context shows that other
+    supply between them goes on, or if only one of several products, contracts or sites
+    ends; "unknown" if the text does not say.
 """, """  "scope": "relation" if the statement covers the whole supply relation, "product" if it
     covers all supply of one product, "part" if it covers only one contract, vehicle model,
     plant or region, "unknown" if the text does not say.
