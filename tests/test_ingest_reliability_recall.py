@@ -6,13 +6,14 @@ import json
 import re
 
 import pandas as pd
+import pytest
 from neo4j_graphrag.components.types import Neo4jGraph
 from neo4j_graphrag.llm import LLMResponse
 
 from schain.kg.integrity import enforce_referential_integrity
 from schain.kg.resolve import resolve_entities
 from schain.kg.validate import _batch_evidence_validate, validate_facts_frame
-from schain.ontology import EXTRACTION_EXAMPLES, SupplyChainERTemplate
+from schain.ontology import EXTRACTION_EXAMPLES, SupplyChainERTemplate, load_ontology
 from schain.graph_export import build_graph_bundle
 from schain.ingest import run_ingest
 
@@ -359,6 +360,51 @@ def test_explicit_subsidiary_is_not_treated_as_parent_shorthand():
         ),
     )
     assert len({item["canonical_id"] for item in resolution.values()}) == 2
+
+
+def _identities(names, text, label="Company", aliases=None):
+    graph = _integrity_graph([
+        {"id": f"c:{index}", "label": label, "properties": {"name": name}}
+        for index, name in enumerate(names)
+    ], [])
+    resolution, _ = resolve_entities(
+        graph, llm=GroupingLLM([names]), document_text=text, aliases=aliases)
+    return len({item["canonical_id"] for item in resolution.values()})
+
+
+def test_plural_and_initials_of_one_company_are_merged():
+    names = ["LG Energy Solution", "LG Energy Solutions", "LGES"]
+    assert _identities(names, "LG Energy Solution, or LGES, supplies cells.") == 1
+    # A plural is not a second company with the same short name.
+    assert _identities(
+        ["Meridian Storage", "Meridian Storages", "Meridian"],
+        "Meridian Storage makes modules. Meridian sells them.") == 1
+    assert _identities(["LG Chem", "LGES"], "LG Chem and LGES are two companies.") == 2
+
+
+@pytest.mark.parametrize("names,text", [
+    (["Freudenberg Group", "Freudenberg Battery Power System"],
+     "Freudenberg Battery Power System ended the deal. FBPS, a subsidiary of Germany's "
+     "Freudenberg Group, runs a plant."),
+    (["BYD", "BYD Mexico"], "BYD Mexico sells cars. BYD signed a deal."),
+    (["Daimler Truck", "Daimler Truck North America"],
+     "Daimler Truck North America buys batteries. Daimler Truck is in Germany."),
+    (["Acme", "Acme Battery"], "Acme Battery, a unit of Acme, makes cells."),
+])
+def test_parent_and_unit_in_a_country_are_not_shorthand(names, text):
+    assert _identities(names, text) == 2
+
+
+def test_a_material_is_not_short_for_what_is_made_of_it():
+    names, text = ["nickel", "nickel cathodes"], "Nickel cathodes need nickel."
+    assert _identities(names, text, label="Material") == 2
+
+
+def test_shipped_aliases_join_the_full_names_of_carmakers():
+    aliases = load_ontology()["aliases"]
+    for names in (["Ford", "Ford Motor Co."], ["Toyota", "Toyota Motor Corporation"]):
+        assert _identities(names, "", aliases=aliases) == 1
+    assert _identities(["Toyota", "Toyota Motor Manufacturing Kentucky"], "", aliases=aliases) == 2
 
 
 def test_produces_prompt_balances_positive_and_hard_negative_examples():

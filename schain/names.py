@@ -30,6 +30,8 @@ def normalization_key(name: str) -> str:
     entities and never reach the LLM.
     """
     text = strip_accents(name).casefold()
+    # Dotted initials are one word: "A.S." is the legal form "AS", "U.S. Steel" is "US Steel".
+    text = re.sub(r"(?<!\w)(\w)\.(?=\w(?!\w))", r"\1", text)
     text = re.sub(r"[^\w\s]", " ", text)
     words = text.split()
     while words and words[-1] in LEGAL_SUFFIXES:

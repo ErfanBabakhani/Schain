@@ -21,6 +21,12 @@ def test_meaningful_words_are_not_stripped():
     assert normalization_key("Tesla Motors") == "tesla motors"
 
 
+def test_dotted_initials_are_one_word():
+    assert normalization_key("Ko\u00e7 Holding A.S.") == normalization_key("Koc Holding") == "koc"
+    assert normalization_key("Prysmian S.p.A.") == "prysmian"
+    assert normalization_key("U.S. Steel") == normalization_key("US Steel")
+
+
 def test_a_name_made_only_of_suffixes_survives():
     assert normalization_key("Holdings") == "holdings"
 

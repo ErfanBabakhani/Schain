@@ -33,7 +33,7 @@ from neo4j_graphrag.llm import LLMInterface
 
 from ..audit import llm_call_context, prompt_hash
 from ..names import canonical_id, mention_key, normalization_key, pick_canonical_name
-from .entity_types import company_type_hint
+from .entity_types import company_type_hint, is_country_or_region
 
 logger = logging.getLogger(__name__)
 
@@ -95,8 +95,26 @@ def _is_acronym_of(short: str, long_key: str, long_name: str = "") -> bool:
     initials = "".join(word[0] for word in long_key.split())
     if short == initials or short == long_key.replace(" ", ""):
         return True
+    # A name may begin with initials of its own: LG Energy Solution is LGES.
+    first = long_name.split()[0] if long_name.split() else ""
+    if 2 <= len(first) <= 4 and first.isupper() and short == first.casefold() + initials[1:]:
+        return True
     legal_limited = long_name.casefold().rstrip(". ").endswith((" limited", " ltd"))
     return bool(legal_limited and short == initials + "l")
+
+
+def _singular(key: str) -> str:
+    """The key without plural endings: LG Energy Solutions is LG Energy Solution."""
+    return " ".join(
+        word[:-1] if len(word) > 4 and word.endswith("s") and not word.endswith("ss") else word
+        for word in key.split())
+
+
+def _names_a_place(words: list[str]) -> bool:
+    """Whether a country or region is among the words, as in "Mexico" or "Truck North America"."""
+    return any(
+        is_country_or_region(" ".join(words[first:last]))
+        for first in range(len(words)) for last in range(first + 1, len(words) + 1))
 
 
 def _document_supports_shorthand(
@@ -113,14 +131,19 @@ def _document_supports_shorthand(
     short_key, long_key = normalization_key(short), normalization_key(long_name)
     if not short_key or not long_key.startswith(short_key + " "):
         return False
+    # "Freudenberg Group" is a full name, the one of the parent, and not short for
+    # "Freudenberg Battery Power System". "BYD Mexico" is the unit in a country, not BYD.
+    if re.search(r"\b(?:group|holdings?)\W*$", short, re.I) or _names_a_place(
+            long_key[len(short_key):].split()):
+        return False
 
     text = document_text.casefold()
     # A shared leading token is not an alias when the document describes a
     # corporate relationship.  This check deliberately precedes the generic
     # shorthand rules: subsidiaries and divisions remain distinct entities.
     corporate_separation_patterns = (
-        rf"{re.escape(long_name.casefold())}\s+is\s+(?:a|an|the)\s+"
-        rf"(?:subsidiary|division|affiliate|business unit|brand)\s+of\s+"
+        rf"{re.escape(long_name.casefold())}(?:\s+is|,)\s+(?:a|an|the)\s+"
+        rf"(?:subsidiary|division|affiliate|(?:business )?unit|brand)\s+of\s+"
         rf"{re.escape(short.casefold())}",
         rf"{re.escape(short.casefold())}(?:'s|\s+owned)\s+"
         rf"(?:subsidiary|division|affiliate|business unit|brand)\s+"
@@ -140,19 +163,19 @@ def _document_supports_shorthand(
         return True
 
     collisions = {
-        normalization_key(name)
+        _singular(normalization_key(name))
         for name in (candidate_names or [])
         if normalization_key(name).startswith(short_key + " ")
     }
     if len(collisions) != 1:
         return False
-    remainder = long_key[len(short_key):].strip()
+    remainder = _singular(long_key[len(short_key):].strip())
     # The short form must occur independently, not only as the prefix of the full name.
     independent = re.search(
         rf"(?<!\w){re.escape(short.casefold())}(?!\s+{re.escape(remainder)})(?!\w)",
         text,
     )
-    return bool(independent and long_name.casefold() in text)
+    return bool(independent and (long_name.casefold() in text or _singular(long_key) in text))
 
 
 def identity_plausible(
@@ -179,6 +202,8 @@ def identity_plausible(
     if fa or fb:
         # Facilities only collapse under identical normalization keys.
         return False
+    if _singular(ka) == _singular(kb):
+        return True
 
     wa, wb = set(ka.split()), set(kb.split())
     if _is_acronym_of(ka, kb, right) or _is_acronym_of(kb, ka, left):
@@ -220,6 +245,8 @@ def sanitize_llm_groups(
     label: Optional[str] = None,
 ) -> list[list[str]]:
     """Complete-link groups: every pair must be safe, with no acronym bridge."""
+    if label in ("Product", "Material"):
+        document_text = None  # "nickel" is not short for "nickel cathodes"
     sanitized: list[list[str]] = []
     seen: set[str] = set()
     for group in groups:

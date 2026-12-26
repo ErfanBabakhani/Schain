@@ -49,6 +49,11 @@ ontology:
       MMC Norilsk Nickel: Norilsk Nickel
       Ganfeng: Ganfeng Lithium Co Ltd
       Tianqi: Tianqi Lithium
+      # Full names of carmakers that the news call by one word.
+      Ford Motor: Ford
+      Honda Motor: Honda
+      Nissan Motor: Nissan
+      Toyota Motor: Toyota
       # Common OEM name variants seen in news headlines (seed may be the short form).
       BMW Group: BMW
       BMW AG: BMW
