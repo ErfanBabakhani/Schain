@@ -96,6 +96,13 @@ before the first comparison of models; what is chosen on `tune` must have exampl
 If two people label the same documents, they do it separately. Their agreement is measured
 before they discuss the differences.
 
+On 2026-12-25 another language model, which had seen neither the project nor our labels,
+labelled 15 of the 60 documents (8 tune, 7 test) from the texts and this guide. Before any
+correction, with the doubtful relations included, 35 relations were in both lists of 36 (F1
+0.97), 32 of these 35 had the same state (Cohen's kappa 0.84), and the F1 of the event statuses
+was 0.84. Six points were then corrected from the texts, before any output on the test part. A
+model is not a human expert, so this does not replace the check by a person.
+
 ```bash
 python -m schain evaluate --gold labels.json --split tune
 ```

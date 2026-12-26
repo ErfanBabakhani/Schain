@@ -1,7 +1,7 @@
 {
  "status": "provisional",
  "split_fixed": "2026-12-25",
- "note": "Labelled from the texts alone, before any output on them was seen; the products were added later from the same sentences, before any output with products. Not yet checked by a person.",
+ "note": "Labelled from the texts alone, before any output on them was seen; the products were added later from the same sentences, before any output with products. Six points were corrected on 2026-12-25 after a second, independent labelling of 15 documents by another language model, from the texts and the guide, before any output on the test part. Not yet checked by a person.",
  "entities": {
   "rivian": {
    "name": "Rivian",
@@ -570,6 +570,9 @@
   "merisant": {
    "name": "Merisant",
    "aliases": []
+  },
+  "starbucks": {
+   "name": "Starbucks"
   }
  },
  "documents": [
@@ -778,6 +781,13 @@
      "customer": "tesla",
      "state": "active",
      "events": [
+      {
+       "status": "planned_start",
+       "date": "2020-02",
+       "evidence": [
+        "It builds on the previous agreement between Tesla and CATL signed in February 2020."
+       ]
+      },
       {
        "status": "active",
        "product": "battery cells",
@@ -1084,6 +1094,7 @@
      "supplier": "borgwarner",
      "customer": "xpeng",
      "state": "active",
+     "doubt": true,
      "events": [
       {
        "status": "started",
@@ -1785,7 +1796,7 @@
       {
        "status": "ended",
        "date": "2025-12",
-       "scope": "unknown",
+       "scope": "whole",
        "product": "battery",
        "evidence": [
         "The announcement comes after Ford canceled its EV battery supply deal with LG Energy Solution earlier this month, worth 9.6 trillion won (6.6 billion)."
@@ -2127,7 +2138,7 @@
       {
        "status": "ended",
        "date": "2025-12-17",
-       "scope": "unknown",
+       "scope": "whole",
        "product": "battery cell",
        "evidence": [
         "With the termination of a 9.6 trillion won EV battery cell contract with Ford Motor Co. on Dec. 17, LG Energy Solution has canceled deals totaling 13.5 trillion won — more than half of its 25.62 trillion won in sales last year."
@@ -2605,6 +2616,14 @@
         "According to industry sources on Wednesday, Hyundai has recently stopped buying climate control products from Halla for the Sonata model produced at its Alabama plant and instead named Japanese auto parts maker Denso as the new supplier.",
         "Korean auto giant has booted Halla as parts supplier for U.S., Chinese production"
        ]
+      },
+      {
+       "status": "ended",
+       "scope": "part",
+       "evidence": [
+        "The Korean auto giant also changed the supplier for its Chinese production to Doowon Climate Control, a Korean parts supplier whose market share stands at 25 percent next to the No. 1 Halla’s 54 percent in terms of 2011 orders.",
+        "Korean auto giant has booted Halla as parts supplier for U.S., Chinese production"
+       ]
       }
      ]
     },
@@ -2640,6 +2659,7 @@
      "supplier": "denso",
      "customer": "hyundai",
      "state": "active",
+     "doubt": true,
      "events": [
       {
        "status": "started",
@@ -3662,6 +3682,24 @@
        "evidence": [
         "Merisant has been a partner and customer of PureCircle for the last ten years.",
         "Both PureVia and Whole Earth use PureCircle’s next generation stevia."
+       ]
+      }
+     ]
+    },
+    {
+     "supplier": "merisant",
+     "customer": "starbucks",
+     "state": "active",
+     "doubt": true,
+     "events": [
+      {
+       "status": "active",
+       "product": [
+        "Whole Earth",
+        "PureVia"
+       ],
+       "evidence": [
+        "Whole Earth and PureVia products are available in coffee shops across the U.S. and Europe, including Starbucks stores, as well as in other restaurants and retailers."
        ]
       }
      ]
