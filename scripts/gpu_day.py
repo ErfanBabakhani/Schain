@@ -94,6 +94,8 @@ RUNS: dict[str, tuple[str, str, dict[str, Any]]] = {
     "long texts, bm25": ("new with judge", "long", _select("bm25")),
     "long texts, random": ("new with judge", "long", _select("random")),
     "synthetic weeks": ("new with judge", "weeks", AS_IT_IS),
+    # These prompts tell the end of a product from the end of a relation: are endings lost by it?
+    "synthetic weeks, products and pauses": ("new with judge", "weeks", PRODUCTS),
 }
 # --final runs these too: a choice means nothing on the test part without them.
 # The final states are read on this day, after the newest text. Otherwise "will stop in January"

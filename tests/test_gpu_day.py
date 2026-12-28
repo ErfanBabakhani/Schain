@@ -364,6 +364,7 @@ def test_every_run_has_its_own_storage_and_models(gpu_day, tmp_path):
                      config["validation"]["evidence"]["resolve_unnamed_actor"])
         assert additions == {
             "unnamed actor": (False, True), "products and pauses": (True, False), "both additions": (True, True),
+            "synthetic weeks, products and pauses": (True, False),
             "old model alone, both additions": (True, True)}.get(name, (False, False))
         assert config["validation"]["evidence"]["enabled"] is (name != "new model, no check")
         assert config["validation"]["evidence"]["require_source_quote"] is True     # merged, not replaced
