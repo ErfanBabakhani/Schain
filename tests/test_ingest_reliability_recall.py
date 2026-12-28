@@ -137,6 +137,25 @@ def test_duplicate_unknown_malformed_and_invalid_ids_are_targeted_for_retry():
     assert first["malformed_item_count"] == 1
 
 
+@pytest.mark.parametrize("answer", ["", "I cannot decide.", "[]"])
+def test_an_answer_without_a_result_list_is_asked_again(answer):
+    """A judge that uses up its tokens while thinking returns nothing at all."""
+    class FirstAnswerUnusable(IncompleteThenValidLLM):
+        def invoke(self, prompt):
+            if not self.calls:
+                self.calls.append(_prompt_ids(prompt))
+                return LLMResponse(content=answer)
+            return super().invoke(prompt)
+
+    rows = _candidate_rows(3)
+    rows[0]["_semantic_validation_options"] = {"max_attempts": 2, "retry_batch_size": 1}
+    llm = FirstAnswerUnusable()
+
+    assert _batch_evidence_validate(llm, rows) == {
+        row["candidate_fact_id"]: "supports" for row in rows}
+    assert len(llm.calls) == 4
+
+
 def test_exhausted_incomplete_decisions_fail_closed_without_global_exception():
     rows = _candidate_rows(2)
     audit = EventAudit()

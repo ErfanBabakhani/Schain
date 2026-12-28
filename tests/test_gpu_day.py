@@ -358,6 +358,7 @@ def test_every_run_has_its_own_storage_and_models(gpu_day, tmp_path):
         config = load_config(gpu_day.write_config(tmp_path / gpu_day.slug(name), servers, settings, kind == "weeks"))
         seen.add(config["storage"]["state_db"])
         assert config["llm"]["model"] == gpu_day.SERVERS[servers][0][0]
+        assert config["llm"]["max_tokens"] == gpu_day.MAX_TOKENS
         assert bool(config["judge_llm"]) == servers.endswith("with judge")
         additions = (config["temporal"]["read_products_and_changes"],
                      config["validation"]["evidence"]["resolve_unnamed_actor"])

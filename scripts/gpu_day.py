@@ -100,6 +100,8 @@ RUNS: dict[str, tuple[str, str, dict[str, Any]]] = {
 # would give another result to a run in February.
 AS_OF = "2026-12-25"
 COMPARED = ("old model alone", "zero-shot baseline")
+# With 2048 a list of a dozen deals was cut off, and the whole text was lost.
+MAX_TOKENS = 4096
 SMOKE_TEXTS = 2
 
 
@@ -122,7 +124,7 @@ def write_config(folder: Path, servers: str, settings: dict[str, Any], weekly: b
 
     def model(entry: tuple[str, int, float]) -> dict[str, Any]:
         block = {"model": served_name(entry[0]), "base_url": f"http://localhost:{local_port(entry[1])}/v1",
-                 "request_timeout_seconds": 600}
+                 "request_timeout_seconds": 600, "max_tokens": MAX_TOKENS}
         if entry[0] == JUDGE:
             block["chat_template_kwargs"] = {"reasoning_effort": "low"}
         return block

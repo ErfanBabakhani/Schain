@@ -422,10 +422,10 @@ def _request_evidence_decisions(
     duplicate_ids: set[str] = set()
     unknown_ids: list[str] = []
     malformed_items = 0
+    seen: set[str] = set()
     if not isinstance(results, list):
         malformed_items = 1
     else:
-        seen: set[str] = set()
         for item in results:
             if not isinstance(item, dict):
                 malformed_items += 1
