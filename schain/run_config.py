@@ -58,7 +58,7 @@ def _policy_hash(config: dict[str, Any]) -> str | None:
 
 def _safe_config(config: dict[str, Any]) -> dict[str, Any]:
     safe = _safe({key: config[key] for key in (
-        "seeds", "expansion", "runtime", "llm", "concurrency", "ingest",
+        "seeds", "expansion", "runtime", "llm", "judge_llm", "concurrency", "ingest",
         "validation", "source_reputation", "verification",
     ) if key in config})
     safe["ontology"] = _safe(load_ontology(config))
@@ -68,14 +68,17 @@ def _safe_config(config: dict[str, Any]) -> dict[str, Any]:
 
 
 def _identity(safe: dict[str, Any], policy_hash: str | None) -> dict[str, Any]:
-    llm = dict(safe.get("llm", {}))
     # Endpoint location / transport timeout are operational; generation settings are not.
-    for key in ("base_url", "request_timeout_seconds", "max_retries"):
-        llm.pop(key, None)
+    models = {"llm": dict(safe.get("llm", {}))}
+    if safe.get("judge_llm"):
+        models["judge_llm"] = dict(safe["judge_llm"])
+    for settings in models.values():
+        for key in ("base_url", "request_timeout_seconds", "max_retries"):
+            settings.pop(key, None)
     return {
         "seeds": safe.get("seeds", {}),
         "max_tier": safe.get("expansion", {}).get("max_tier", 5),
-        "llm": llm, "ingest": safe.get("ingest", {}),
+        **models, "ingest": safe.get("ingest", {}),
         "validation": safe.get("validation", {}), "ontology": safe.get("ontology", {}),
         "relation_policy_sha256": policy_hash, "code_version": __version__,
     }

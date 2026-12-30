@@ -356,6 +356,7 @@ def process_document(
     document_budget: Optional[int] = None,
     checkpoint_sink: Optional[Callable[[str, dict[str, Any], dict[str, Any]], None]] = None,
     table_graph: Optional[Neo4jGraph] = None,
+    judge_llm=None,
 ) -> dict[str, Any]:
     """Run one document through the pipeline, resuming from wherever it stopped."""
     started = time.monotonic()
@@ -822,8 +823,14 @@ def process_document(
                 count=len(facts),
             )
             advance_stage("validation")
+            validator = measured_llm
+            if judge_llm is not None and table_graph is None:
+                validator = MeasuredLLM(
+                    judge_llm, summary, deadline=config.get("_runtime_deadline_monotonic"), audit=audit,
+                )
+                validator.stage = stage
             accepted, rejected = validate_facts_frame(
-                facts, config=config, ontology=ontology, llm=measured_llm,
+                facts, config=config, ontology=ontology, llm=validator,
                 document_text=document.get("text") or "",
                 structured_table=table_graph is not None,
                 audit=audit,

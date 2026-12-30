@@ -32,7 +32,7 @@ def build_distributed_manifest(config: dict[str, Any]) -> dict[str, Any]:
 def immutable_manifest_mismatches(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     """Fields an approved depth/retrieval migration is never allowed to alter."""
     keys = (
-        "seeds", "llm", "ingest", "validation", "save", "neo4j_database",
+        "seeds", "llm", "judge_llm", "ingest", "validation", "save", "neo4j_database",
         "ontology_sha256", "prompt_source_sha256",
     )
     return [key for key in keys if old.get(key) != new.get(key)]

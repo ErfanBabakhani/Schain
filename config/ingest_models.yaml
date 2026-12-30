@@ -1,0 +1,27 @@
+include: [config/ingest.yaml]
+
+llm:
+  model: Qwen3.6-35B-A3B-UD-Q6_K
+  backend: llama.cpp
+  max_tokens: 4096
+  request_timeout_seconds: 600
+
+judge_llm:
+  model: gpt-oss-20b-F16
+  base_url: http://localhost:8001/v1
+  chat_template_kwargs: {reasoning_effort: low}
+
+# Keep single-model checkpoints and results separate.
+storage:
+  raw_documents: data/ingest_models/raw/documents.jsonl
+  normalized_documents: data/ingest_models/processed/documents.parquet
+  extracted_facts: data/ingest_models/processed/facts.parquet
+  extractions: data/ingest_models/processed/extractions
+  search_results: data/ingest_models/processed/search_results.parquet
+  entity_resolution: data/ingest_models/processed/entity_resolution.parquet
+  rejected_facts: data/ingest_models/processed/rejected_facts.parquet
+  edge_support: data/ingest_models/processed/edge_support.parquet
+  verification_evidence: data/ingest_models/processed/verification_evidence.parquet
+  extraction_integrity: data/ingest_models/processed/extraction_integrity.json
+  state_db: data/ingest_models/state/state.db
+  graph_export: outputs/ingest_models_graph.json

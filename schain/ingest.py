@@ -13,6 +13,7 @@ from neo4j_graphrag.components.types import Neo4jGraph
 
 from . import state
 from .documents import iter_input_files, load_document
+from .llm.provider import build_judge_llm
 from .pipeline import process_document
 from .tabular import TABLE_SUFFIXES, read_table
 
@@ -101,6 +102,7 @@ def _run_document(
     config: dict[str, Any],
     connection,
     llm,
+    judge_llm,
     ontology: dict[str, Any],
     driver,
     checkpoint_manager,
@@ -108,7 +110,7 @@ def _run_document(
 ) -> Optional[dict[str, Any]]:
     try:
         return process_document(document, config, connection, llm, ontology, driver,
-                                table_graph=table_graph)
+                                table_graph=table_graph, judge_llm=judge_llm)
     except Exception as error:  # noqa: BLE001 - pipeline records the FAILED state
         logger.error("document %s failed: %s", path.name, error)
         summary["documents_failed"] += 1
@@ -183,6 +185,7 @@ def run_ingest(
     logger.info("INGEST: %d input file(s) from %s", len(files), target)
 
     summary = _new_summary(target, len(files))
+    judge_llm = build_judge_llm(config)
     audit = config.get("_audit_trace")
     for path in files:
         loaded = _load_input(path, audit, summary)
@@ -196,6 +199,7 @@ def run_ingest(
             config,
             connection,
             llm,
+            judge_llm,
             ontology,
             driver,
             checkpoint_manager,
