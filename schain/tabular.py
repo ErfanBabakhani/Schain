@@ -4,7 +4,6 @@ import csv
 import json
 from itertools import islice
 from pathlib import Path
-from zipfile import BadZipFile
 
 import pandas as pd
 import yaml
@@ -17,12 +16,7 @@ TABLE_SUFFIXES = (".csv", ".xlsx")
 
 def _mapping(path: Path) -> dict:
     source = path.with_name(path.name + ".columns.yaml")
-    try:
-        mapping = yaml.safe_load(source.read_text(encoding="utf-8-sig"))
-    except FileNotFoundError as error:
-        raise ValueError(f"{path.name} requires {source.name} to identify the columns") from error
-    except yaml.YAMLError as error:
-        raise ValueError(f"Invalid YAML in {source.name}") from error
+    mapping = yaml.safe_load(source.read_text(encoding="utf-8-sig"))
     if not isinstance(mapping, dict) or set(mapping) - {
         "supplier", "customer", "customer_name", "sheet", "header_row", "product", "quantity", "date"
     }:
@@ -43,18 +37,14 @@ def _mapping(path: Path) -> dict:
 def _rows(path: Path, mapping: dict):
     if path.suffix.lower() == ".csv":
         with path.open(encoding="utf-8-sig", newline="") as stream:
-            reader = csv.reader(stream, strict=True)
-            try:
-                yield from reader
-            except csv.Error as error:
-                raise ValueError(f"{path.name}: invalid CSV near line {reader.line_num}: {error}") from error
+            yield from csv.reader(stream, strict=True)
     else:
         try:
             frame = pd.read_excel(path, sheet_name=mapping.get("sheet", 0), header=None,
                                   dtype=object, keep_default_na=False, engine="openpyxl")
         except ImportError as error:
             raise ValueError("Excel input requires the optional schain[tables] dependency") from error
-        except (BadZipFile, KeyError) as error:
+        except KeyError as error:
             raise ValueError(f"{path.name} is not a readable Excel workbook") from error
         yield from frame.itertuples(index=False, name=None)
 
@@ -67,7 +57,7 @@ def read_table(path: Path) -> tuple[dict, Neo4jGraph]:
     """Keep row evidence and build candidates without sending the table to a model."""
     mapping = _mapping(path)
     first = mapping.get("header_row", 1)
-    rows = iter(_rows(path, mapping))
+    rows = _rows(path, mapping)
     header_row = next(islice(rows, first - 1, None), None)
     if header_row is None:
         raise ValueError(f"{path.name}: missing header on row {first}")

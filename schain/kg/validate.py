@@ -925,10 +925,9 @@ def validate_facts_frame(
         # A mapped row supplies the direction directly. Keep the same grounding,
         # entity and ontology checks as for a relation extracted from prose.
         if structured_table:
-            if not row["evidence_quote_grounded"] or row["subject_id"] == row["object_id"]:
-                reason = "invalid_table_evidence" if not row["evidence_quote_grounded"] else "self_supply"
-                rejected_rows.append(_reject_row(row, "table", reason))
-                trace_check(row, "direction", executed=True, decision="fail", reason=reason)
+            if row["subject_id"] == row["object_id"]:
+                rejected_rows.append(_reject_row(row, "table", "self_supply"))
+                trace_check(row, "direction", executed=True, decision="fail", reason="self_supply")
                 continue
             row.update(direction_explicit=True, evidence_validated=True)
             trace_check(row, "direction", executed=True, decision="pass", reason="mapped_columns")

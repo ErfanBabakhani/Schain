@@ -361,8 +361,6 @@ def process_document(
     started = time.monotonic()
     resume = config.get("runtime", {}).get("resume", True)
     ingest_config = config.get("ingest", {})
-    if table_graph is not None:
-        llm = None
     model = "table" if table_graph is not None else config.get("llm", {}).get("model")
 
     document = dict(document)
@@ -478,7 +476,7 @@ def process_document(
     measured_llm = MeasuredLLM(
         llm, summary, deadline=config.get("_runtime_deadline_monotonic"),
         audit=audit,
-    ) if llm is not None else None
+    ) if llm is not None and table_graph is None else None
     stage = "persistence"
     stage_started = time.monotonic()
     extraction_metrics: dict[str, Any] = {}

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import csv
 import logging
 from pathlib import Path
 from typing import Any, Optional
+from zipfile import BadZipFile
 
+import yaml
 from neo4j_graphrag.components.types import Neo4jGraph
 
 from . import state
@@ -76,7 +79,7 @@ def _load_input(
         if path.suffix.lower() in TABLE_SUFFIXES:
             return read_table(path)
         return load_document(path), None
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, csv.Error, yaml.YAMLError, BadZipFile) as error:
         logger.error("could not read %s: %s", path, error)
         summary["documents_failed"] += 1
         if audit is not None:
