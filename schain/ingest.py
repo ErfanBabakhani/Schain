@@ -6,9 +6,12 @@ import logging
 from pathlib import Path
 from typing import Any, Optional
 
+from neo4j_graphrag.components.types import Neo4jGraph
+
 from . import state
 from .documents import iter_input_files, load_document
 from .pipeline import process_document
+from .tabular import TABLE_SUFFIXES, read_table
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +62,9 @@ def _snapshot(checkpoint_manager, connection, reason: str) -> None:
         checkpoint_manager.maybe_snapshot(connection, reason=reason)
 
 
-def _load_input(path: Path, audit, summary: dict[str, Any]) -> Optional[dict[str, Any]]:
+def _load_input(
+    path: Path, audit, summary: dict[str, Any],
+) -> Optional[tuple[dict[str, Any], Optional[Neo4jGraph]]]:
     if audit is not None:
         audit.emit(
             "input_file_discovered",
@@ -68,7 +73,9 @@ def _load_input(path: Path, audit, summary: dict[str, Any]) -> Optional[dict[str
             filename=path.name,
         )
     try:
-        return load_document(path)
+        if path.suffix.lower() in TABLE_SUFFIXES:
+            return read_table(path)
+        return load_document(path), None
     except (ValueError, OSError) as error:
         logger.error("could not read %s: %s", path, error)
         summary["documents_failed"] += 1
@@ -86,6 +93,7 @@ def _load_input(path: Path, audit, summary: dict[str, Any]) -> Optional[dict[str
 
 def _run_document(
     document: dict[str, Any],
+    table_graph: Optional[Neo4jGraph],
     path: Path,
     config: dict[str, Any],
     connection,
@@ -96,7 +104,8 @@ def _run_document(
     summary: dict[str, Any],
 ) -> Optional[dict[str, Any]]:
     try:
-        return process_document(document, config, connection, llm, ontology, driver)
+        return process_document(document, config, connection, llm, ontology, driver,
+                                table_graph=table_graph)
     except Exception as error:  # noqa: BLE001 - pipeline records the FAILED state
         logger.error("document %s failed: %s", path.name, error)
         summary["documents_failed"] += 1
@@ -163,7 +172,7 @@ def run_ingest(
     """Ingest every matching input document and return aggregate run metrics."""
     ingest_config = config.get("ingest", {})
     target = Path(input_path or ingest_config.get("input", "data/corpus"))
-    patterns = ingest_config.get("file_patterns", ["*.txt", "*.md", "*.pdf"])
+    patterns = ingest_config.get("file_patterns", ["*.txt", "*.md", "*.pdf", "*.docx", "*.csv", "*.xlsx"])
     files = iter_input_files(target, patterns)
 
     if not files:
@@ -173,11 +182,13 @@ def run_ingest(
     summary = _new_summary(target, len(files))
     audit = config.get("_audit_trace")
     for path in files:
-        document = _load_input(path, audit, summary)
-        if document is None:
+        loaded = _load_input(path, audit, summary)
+        if loaded is None:
             continue
+        document, table_graph = loaded
         document_summary = _run_document(
             document,
+            table_graph,
             path,
             config,
             connection,

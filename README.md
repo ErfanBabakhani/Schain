@@ -53,11 +53,27 @@ On a GPU server, `./scripts/server_run.sh smoke` does all of this in one command
 | Mode | Command | Use it for |
 |---|---|---|
 | **Smoke check** | `python -m schain expand --config config/smoke.yaml` | verifying a setup end to end in minutes |
-| **Ingest** | `python -m schain ingest --input path/to/docs` | `.txt`, `.md` and `.pdf` files you already have |
+| **Ingest** | `python -m schain ingest --input path/to/docs` | Local text, PDF, Word (`.docx`), CSV and Excel (`.xlsx`) files |
 | **Expand** | `python -m schain expand` | the main experiment: discover suppliers of the configured seeds |
 | **Deep discovery** | `python -m schain expand --config config/deep_discovery.yaml` | high-recall expansion with larger budgets |
 | **Colab** | `python -m schain expand --config config/colab_professor_expand.yaml --save` | one Colab runtime, saving to Neo4j |
 | **Distributed** | `python -m schain expand --config config/distributed_neon_expand.yaml` | several workers sharing one PostgreSQL experiment |
+
+Word paragraphs and table rows enter the existing text pipeline. CSV and Excel rows
+become supply relations locally without model calls. For `orders.csv`, put this mapping
+in `orders.csv.columns.yaml` beside it:
+
+```yaml
+supplier: Vendor
+customer: Buyer
+product: Item
+```
+
+Only the supplier and customer are required. Use `customer_name` instead of `customer`
+for a fixed buyer. Optional `product`, `quantity` and `date` columns stay in the evidence.
+CSV uses UTF-8 and commas. Excel requires `schain[tables]` and defaults to the first
+sheet. Use `sheet` to select another sheet and `header_row` for a header below row 1.
+Missing or ambiguous columns and incomplete rows fail the file before any facts are saved.
 
 The notebooks in [`notebooks/`](notebooks) run Ingest and distributed deep discovery on
 Google Colab. Resume is the default: rerun the same command to continue.
