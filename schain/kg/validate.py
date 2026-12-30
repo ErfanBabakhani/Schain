@@ -105,6 +105,7 @@ Relation meanings (do not stretch):
   collaboration, investment, reseller/distributor/aftermarket sales of a brand's
   parts to shops/consumers, or "parts for Brand X vehicles" without Brand X as
   the receiving customer. Sample/evaluation/C-sample/prototype alone is unclear.
+  A failed bid or an unsigned proposal alone is "unclear".
 - owns: CURRENT ownership/control. Planned/announced/bid-to-acquire is unclear
   or contradicts owns.
 - produces: actual manufacturing. Offering, selling, co-designing, or using is

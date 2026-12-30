@@ -95,7 +95,7 @@ def render_schema(schema: dict) -> str:
 
 # Worked examples for Prompt 1 — positive cases and near-miss non-relations.
 EXTRACTION_EXAMPLES = """\
-Input text: "CATL supplies battery cells to BMW. The plant is located in Germany."
+Input text: "CATL supplies battery cells to BMW. CATL operates a plant in Germany."
 Output:
 {"nodes": [
   {"id": "0", "label": "Company", "properties": {"name": "CATL"}},
@@ -106,7 +106,7 @@ Output:
   {"type": "suppliesTo", "start_node_id": "0", "end_node_id": "1",
    "properties": {"evidence": "CATL supplies battery cells to BMW."}},
   {"type": "locatedIn", "start_node_id": "0", "end_node_id": "2",
-   "properties": {"evidence": "The plant is located in Germany."}}
+   "properties": {"evidence": "CATL operates a plant in Germany."}}
 ]}
 
 Input text: "Northstar Cells manufactures battery modules. Arbor Mobility builds the A4 electric vehicle. Northstar supplies modules to Arbor, but it does not manufacture the A4. Arbor could manufacture cells someday."
@@ -182,6 +182,7 @@ suppliesTo (A → B):
   operation is clearly the receiving customer.
 - Sample shipments, prototypes, C-samples, qualification/evaluation batches, or
   prospective supply talks alone do NOT establish commercial suppliesTo.
+- A failed bid or an unsigned proposal alone does NOT establish suppliesTo.
 
 owns (A → B):
 - Means CURRENT ownership or control of B by A.
