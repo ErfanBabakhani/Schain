@@ -355,12 +355,13 @@ def process_document(
     document_index: Optional[int] = None,
     document_budget: Optional[int] = None,
     checkpoint_sink: Optional[Callable[[str, dict[str, Any], dict[str, Any]], None]] = None,
+    table_graph: Optional[Neo4jGraph] = None,
 ) -> dict[str, Any]:
     """Run one document through the pipeline, resuming from wherever it stopped."""
     started = time.monotonic()
     resume = config.get("runtime", {}).get("resume", True)
     ingest_config = config.get("ingest", {})
-    model = config.get("llm", {}).get("model")
+    model = "table" if table_graph is not None else config.get("llm", {}).get("model")
 
     document = dict(document)
     doc_id, is_new = state.register_document(connection, document, origin_entity, tier)
@@ -475,7 +476,7 @@ def process_document(
     measured_llm = MeasuredLLM(
         llm, summary, deadline=config.get("_runtime_deadline_monotonic"),
         audit=audit,
-    ) if llm is not None else None
+    ) if llm is not None and table_graph is None else None
     stage = "persistence"
     stage_started = time.monotonic()
     extraction_metrics: dict[str, Any] = {}
@@ -503,23 +504,26 @@ def process_document(
         if status in (state.PENDING, state.PROCESSING, state.FAILED):
             advance_stage("extraction")
             state.set_document_status(connection, doc_id, state.PROCESSING, increment_attempts=True)
-            graph, chunk_index = extract_graph(
-                measured_llm, document, ontology,
-                chunk_size=ingest_config.get("chunk_size", 2000),
-                chunk_overlap=ingest_config.get("chunk_overlap", 200),
-                on_error=ingest_config.get("on_error", "RAISE"),
-                max_concurrency=config.get("concurrency", {}).get("llm_max_concurrency", 4),
-                structured_output=config.get("llm", {}).get("structured_output", False),
-                checkpoint_dir=storage_dir(config, "extractions") / f"{doc_id}.chunks",
-                metrics=extraction_metrics,
-                max_chunks_per_document=ingest_config.get("max_chunks_per_document"),
-                max_retries=int(config.get("llm", {}).get("extraction_max_retries", 1)),
-                origin_name=origin_name,
-                evidence_policy_file=(config.get("validation", {}).get("evidence", {})
-                                      .get("policy_file")),
-                integrity_failures=integrity_failures,
-                audit=audit,
-            )
+            if table_graph is not None:
+                graph = table_graph
+            else:
+                graph, chunk_index = extract_graph(
+                    measured_llm, document, ontology,
+                    chunk_size=ingest_config.get("chunk_size", 2000),
+                    chunk_overlap=ingest_config.get("chunk_overlap", 200),
+                    on_error=ingest_config.get("on_error", "RAISE"),
+                    max_concurrency=config.get("concurrency", {}).get("llm_max_concurrency", 4),
+                    structured_output=config.get("llm", {}).get("structured_output", False),
+                    checkpoint_dir=storage_dir(config, "extractions") / f"{doc_id}.chunks",
+                    metrics=extraction_metrics,
+                    max_chunks_per_document=ingest_config.get("max_chunks_per_document"),
+                    max_retries=int(config.get("llm", {}).get("extraction_max_retries", 1)),
+                    origin_name=origin_name,
+                    evidence_policy_file=(config.get("validation", {}).get("evidence", {})
+                                          .get("policy_file")),
+                    integrity_failures=integrity_failures,
+                    audit=audit,
+                )
             summary.update(extraction_metrics)
             save_extraction(
                 config,
@@ -821,6 +825,7 @@ def process_document(
             accepted, rejected = validate_facts_frame(
                 facts, config=config, ontology=ontology, llm=measured_llm,
                 document_text=document.get("text") or "",
+                structured_table=table_graph is not None,
                 audit=audit,
             )
             advance_stage("facts_persistence")
