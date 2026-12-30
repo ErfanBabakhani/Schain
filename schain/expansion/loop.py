@@ -21,6 +21,7 @@ import pandas as pd
 
 from .. import state
 from ..config import REPO_ROOT, seed_entities, storage_path
+from ..llm.provider import build_judge_llm
 from ..run_config import ensure_run_snapshot
 from ..kg.relation_evidence import (
     classify_supply_direction,
@@ -399,6 +400,7 @@ def run_expand(
     finish after the deadline; observed timings prevent starting likely overruns.
     """
     ensure_run_snapshot(config)
+    judge_llm = build_judge_llm(config)
     expansion, runtime = config.get("expansion", {}), config.get("runtime", {})
     max_tier = int(expansion.get("max_tier", 3))
     # Per-run document ceiling pauses the run; lifetime usage remains in SQLite.
@@ -663,7 +665,7 @@ def run_expand(
                     document_summary = process_document(document, config, connection, llm, ontology, driver,
                         origin_entity=entity_key, tier=tier,
                         document_index=state.document_usage_count(connection), document_budget=max_documents or None,
-                        checkpoint_sink=document_checkpoint_sink)
+                        checkpoint_sink=document_checkpoint_sink, judge_llm=judge_llm)
                 except Exception as error:
                     doc_elapsed = time.monotonic() - doc_started
                     state.finish_document_usage(connection, doc_id, entity_key, completed=False, elapsed_seconds=doc_elapsed)

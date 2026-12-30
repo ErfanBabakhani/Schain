@@ -66,17 +66,21 @@ def critical_configuration(config: dict[str, Any]) -> dict[str, Any]:
         REPO_ROOT / "schain" / "kg" / "validate.py",
         REPO_ROOT / "schain" / "kg" / "resolve.py",
     ]
-    llm = config.get("llm") or {}
+    model_keys = ("provider", "backend", "model", "enable_thinking", "temperature",
+                  "json_mode", "structured_output", "max_tokens")
+    models = {}
+    for block in ("llm", "judge_llm"):
+        settings = config.get(block) or {}
+        if block == "judge_llm" and not settings:
+            continue
+        models[block] = {key: settings.get(key) for key in model_keys}
+        if "chat_template_kwargs" in settings:
+            models[block]["chat_template_kwargs"] = _redact(settings["chat_template_kwargs"])
     ingest = config.get("ingest") or {}
     return {
         "seeds": seed_groups(config),
         "expansion": _redact(config.get("expansion") or {}),
-        "llm": {
-            key: llm.get(key) for key in (
-                "provider", "backend", "model", "enable_thinking", "temperature",
-                "json_mode", "structured_output", "max_tokens",
-            )
-        },
+        **models,
         "ingest": {
             key: ingest.get(key) for key in (
                 "chunk_size", "chunk_overlap", "max_chunks_per_document", "on_error",
